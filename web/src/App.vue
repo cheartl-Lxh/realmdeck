@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { api } from './api'
 import InstanceOps from './components/InstanceOps.vue'
+import LaunchWizard, { type AdapterInfo } from './components/LaunchWizard.vue'
 
 interface InstanceSummary {
   id: string
@@ -69,12 +70,7 @@ interface RuntimeStatus {
   last_snapshot_at?: string
 }
 
-interface AdapterSpec {
-  id: string
-  name: string
-}
-
-type TabKey = 'instances' | 'snapshots' | 'commands' | 'mods' | 'items' | 'players' | 'space'
+type TabKey = 'wizard' | 'instances' | 'snapshots' | 'commands' | 'mods' | 'items' | 'players' | 'space'
 
 const user = ref<{ username: string; role: string } | null>(null)
 const checking = ref(true)
@@ -85,9 +81,12 @@ const errMsg = ref('')
 const loginUser = ref('admin')
 const loginPass = ref('')
 
-const adapters = ref<AdapterSpec[]>([])
+const adapters = ref<AdapterInfo[]>([])
 const instances = ref<InstanceSummary[]>([])
 const selectedId = ref('')
+const wizardInstanceId = ref('')
+const wizardKey = ref(0)
+const initializedLanding = ref(false)
 const runtimeInfo = ref<RuntimeStatus | null>(null)
 const snapshots = ref<SnapshotItem[]>([])
 const events = ref<EventEntry[]>([])
@@ -105,6 +104,7 @@ const editWorld = ref({ id: '', game_world: '', game_name: '', old_world: '', ol
 const worldChangeNeedsConfirm = ref(false)
 
 const tabItems: { key: TabKey; label: string }[] = [
+  { key: 'wizard', label: '我要开服' },
   { key: 'instances', label: '总览与实例' },
   { key: 'snapshots', label: '存档快照' },
   { key: 'commands', label: '指令模板' },
@@ -156,7 +156,7 @@ async function loadAll() {
   const [st, sp, ads, list, au, ev] = await Promise.all([
     api<{ same_volume: boolean }>('/api/status'),
     api<SpaceReport>('/api/space'),
-    api<AdapterSpec[]>('/api/adapters'),
+    api<AdapterInfo[]>('/api/adapters'),
     api<InstanceSummary[]>('/api/instances'),
     api<AuditEntry[]>('/api/audit'),
     api<EventEntry[]>('/api/events'),
@@ -167,6 +167,10 @@ async function loadAll() {
   instances.value = list
   audits.value = au || []
   events.value = ev || []
+  if (!initializedLanding.value) {
+    initializedLanding.value = true
+    if (list.length === 0) tab.value = 'wizard'
+  }
   if (!selectedId.value && list.length > 0) selectedId.value = list[0].id
   if (selectedId.value) {
     const [snaps, rt] = await Promise.all([
@@ -311,6 +315,18 @@ async function submitWorldUpdate(confirmChange: boolean) {
   }
 }
 
+function openWizard(id = '') {
+  wizardInstanceId.value = id
+  wizardKey.value++
+  tab.value = 'wizard'
+}
+
+async function onWizardStarted(id: string) {
+  selectedId.value = id
+  tab.value = 'instances'
+  await loadAll()
+}
+
 function onNotify(msg: string) {
   errMsg.value = ''
   notice.value = msg
@@ -361,6 +377,7 @@ onMounted(async () => {
           <span class="muted">跨平台多游戏开服器 · M2</span>
         </div>
         <div class="row">
+          <button type="button" class="primary" @click="openWizard('')">+ 我要开服</button>
           <span class="muted">{{ user.username }}（{{ user.role }}）</span>
           <button type="button" @click="loadAll">刷新</button>
           <button type="button" @click="onLogout">退出</button>
@@ -388,7 +405,19 @@ onMounted(async () => {
         >{{ t.label }}</button>
       </div>
 
-      <section v-if="tab === 'instances'" role="tabpanel" aria-labelledby="tab-instances">
+      <LaunchWizard
+        v-if="tab === 'wizard'"
+        :key="wizardKey"
+        :adapters="adapters"
+        :existing-ids="instances.map((i) => i.id)"
+        :resume-instance-id="wizardInstanceId"
+        @notify="onNotify"
+        @error="onError"
+        @refresh="loadAll"
+        @started="onWizardStarted"
+      />
+
+      <section v-else-if="tab === 'instances'" role="tabpanel" aria-labelledby="tab-instances">
         <div class="grid" v-if="space">
           <div class="card"><div class="muted">磁盘剩余空间</div><div class="metric">{{ fmtBytes(space.free_bytes) }}</div></div>
           <div class="card"><div class="muted">实例总数</div><div class="metric">{{ instances.length }}</div></div>
@@ -396,7 +425,8 @@ onMounted(async () => {
           <div class="card" v-if="runtimeInfo"><div class="muted">{{ selectedId }} 内存 RSS</div><div class="metric">{{ runtimeInfo.memory_mb }} MB</div></div>
         </div>
         <div class="row" style="margin-bottom: 0.75rem">
-          <button type="button" class="primary" @click="createDialog?.showModal()">新建实例</button>
+          <button type="button" class="primary" @click="openWizard('')">我要开服（分步向导）</button>
+          <button type="button" @click="createDialog?.showModal()">快速新建实例</button>
         </div>
         <div tabindex="0" role="region" aria-labelledby="inst-caption" class="table-wrapper">
           <table>
@@ -413,6 +443,7 @@ onMounted(async () => {
                 <td data-label="端口"><code>{{ fmtPorts(inst.ports_json) }}</code></td>
                 <td data-label="状态"><span class="pill">{{ inst.status }}<template v-if="inst.pid"> ({{ inst.pid }})</template></span></td>
                 <td data-label="操作" class="row">
+                  <button type="button" @click="openWizard(inst.id)">配置向导</button>
                   <button type="button" @click="onLifecycle(inst.id, 'start')">启动</button>
                   <button type="button" @click="onLifecycle(inst.id, 'stop')">停服</button>
                   <button type="button" @click="onSelectInstance(inst.id, 'snapshots')">快照</button>

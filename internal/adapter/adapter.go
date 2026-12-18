@@ -20,6 +20,44 @@ type Spec struct {
 	Commands  []Command   `yaml:"commands" json:"commands"`
 	Console   ConsoleSpec `yaml:"console" json:"console"`
 	Runtimes  []string    `yaml:"runtimes" json:"runtimes"`
+	Setup     SetupSpec   `yaml:"setup,omitempty" json:"setup,omitempty"`
+}
+
+// SetupSpec declares game-specific onboarding steps, versions, and config fields for the launch wizard.
+type SetupSpec struct {
+	Summary             string          `yaml:"summary,omitempty" json:"summary,omitempty"`
+	SupportsAutoInstall bool            `yaml:"supports_auto_install" json:"supports_auto_install"`
+	SupportsLocalImport bool            `yaml:"supports_local_import" json:"supports_local_import"`
+	AllowCustomVersion  bool            `yaml:"allow_custom_version" json:"allow_custom_version"`
+	VersionHint         string          `yaml:"version_hint,omitempty" json:"version_hint,omitempty"`
+	LocalImportHint     string          `yaml:"local_import_hint,omitempty" json:"local_import_hint,omitempty"`
+	SupportsSteamAuth   bool            `yaml:"supports_steam_auth,omitempty" json:"supports_steam_auth,omitempty"`
+	Versions            []VersionOption `yaml:"versions,omitempty" json:"versions,omitempty"`
+	WorldFields         []FieldSpec     `yaml:"world_fields,omitempty" json:"world_fields,omitempty"`
+	ServerFields        []FieldSpec     `yaml:"server_fields,omitempty" json:"server_fields,omitempty"`
+}
+
+type VersionOption struct {
+	ID          string `yaml:"id" json:"id"`
+	Label       string `yaml:"label" json:"label"`
+	Description string `yaml:"description,omitempty" json:"description,omitempty"`
+}
+
+type FieldSpec struct {
+	Key         string        `yaml:"key" json:"key"`
+	Label       string        `yaml:"label" json:"label"`
+	Type        string        `yaml:"type" json:"type"` // text | number | select | password | boolean
+	Default     string        `yaml:"default,omitempty" json:"default,omitempty"`
+	Placeholder string        `yaml:"placeholder,omitempty" json:"placeholder,omitempty"`
+	Required    bool          `yaml:"required,omitempty" json:"required,omitempty"`
+	Secret      bool          `yaml:"secret,omitempty" json:"secret,omitempty"`
+	Help        string        `yaml:"help,omitempty" json:"help,omitempty"`
+	Options     []FieldOption `yaml:"options,omitempty" json:"options,omitempty"`
+}
+
+type FieldOption struct {
+	Value string `yaml:"value" json:"value"`
+	Label string `yaml:"label" json:"label"`
 }
 
 type PortSpec struct {
@@ -187,4 +225,35 @@ type ItemCatalogProvider interface {
 type InventoryProvider interface {
 	InventoryStatus(inst *config.Instance, instDir string) InventoryStatus
 	FetchInventory(ctx context.Context, inst *config.Instance, instDir, playerID string) (any, error)
+}
+
+// InstallStatus describes whether the game server binary is ready on disk.
+type InstallStatus struct {
+	Installed   bool   `json:"installed"`
+	Executable  string `json:"executable,omitempty"`
+	Message     string `json:"message"`
+	MissingHint string `json:"missing_hint,omitempty"`
+}
+
+// InstallOptions carries transient setup parameters (credentials stay in memory only).
+type InstallOptions struct {
+	Source    string `json:"source"` // auto | local
+	Version   string `json:"version"`
+	LocalDir  string `json:"local_dir"`
+	DataDir   string `json:"-"`
+	SteamUser string `json:"steam_user,omitempty"`
+	SteamPass string `json:"steam_pass,omitempty"`
+}
+
+// ServerInstaller checks, lists versions for, and downloads/imports dedicated server files.
+type ServerInstaller interface {
+	CheckInstalled(inst *config.Instance, instDir string) InstallStatus
+	ListVersions(ctx context.Context) ([]VersionOption, error)
+	InstallServer(ctx context.Context, inst *config.Instance, instDir string, opts InstallOptions, progress func(pct int, msg string)) error
+}
+
+// SettingsConfigurator reads and persists game-specific world and server settings.
+type SettingsConfigurator interface {
+	ReadSettings(inst *config.Instance, instDir string) (map[string]string, error)
+	ApplySettings(inst *config.Instance, instDir, saveRoot string, values map[string]string) error
 }

@@ -1,6 +1,10 @@
 package tshock
 
-import "github.com/cheartl-Lxh/realmdeck/internal/adapter"
+import (
+	"net/http"
+
+	"github.com/cheartl-Lxh/realmdeck/internal/adapter"
+)
 
 const (
 	EventGameReady    = "game_ready"
@@ -9,7 +13,10 @@ const (
 	EventPluginLoaded = "plugin_loaded"
 )
 
-type Adapter struct{}
+type Adapter struct {
+	ReleasesAPIURL string
+	HTTPClient     *http.Client
+}
 
 func NewAdapter() *Adapter { return &Adapter{} }
 
@@ -77,5 +84,28 @@ func (a *Adapter) Spec() adapter.Spec {
 			InGamePermissions: "supported",
 		},
 		Runtimes: []string{"dotnet"},
+		Setup: adapter.SetupSpec{
+			Summary:             "从 GitHub Releases 自动下载对应平台的 TShock 服务端，或导入本地已解压目录。",
+			SupportsAutoInstall: true,
+			SupportsLocalImport: true,
+			AllowCustomVersion:  true,
+			VersionHint:         "默认拉取最新稳定 Release（如 v6.2.1）；也可手动输入指定 tag。",
+			LocalImportHint:     "若本机已有 TShock 目录（含 TShock.Server.exe 或 TShock.Server），可直接导入。",
+			Versions: []adapter.VersionOption{
+				{ID: "latest", Label: "最新稳定版 (latest)", Description: "自动匹配 Pryaxis/TShock 最新正式 Release"},
+				{ID: "v6.2.1", Label: "v6.2.1 (Terraria 1.4.5.8)", Description: "TShock 6.2.1"},
+				{ID: "v6.1.0", Label: "v6.1.0 (Terraria 1.4.5.6)", Description: "TShock 6.1.0"},
+				{ID: "v6.0.0", Label: "v6.0.0 (Terraria 1.4.5.5)", Description: "TShock 6.0.0"},
+			},
+			WorldFields: []adapter.FieldSpec{
+				{Key: "game_name", Label: "世界名称（对应 .wld 文件）", Type: "text", Default: "MyWorld", Placeholder: "MyWorld", Required: true},
+			},
+			ServerFields: []adapter.FieldSpec{
+				{Key: "ServerName", Label: "服务器名称", Type: "text", Default: "RealmDeck Terraria", Required: true},
+				{Key: "ServerPassword", Label: "进服密码（留空不改）", Type: "password", Secret: true, Placeholder: "可留空"},
+				{Key: "MaxSlots", Label: "最大玩家数", Type: "number", Default: "8"},
+				{Key: "memory_threshold_mb", Label: "内存守护重启阈值 (MB)", Type: "number", Default: "2048", Help: "达到阈值且无人在线时自动重启"},
+			},
+		},
 	}
 }

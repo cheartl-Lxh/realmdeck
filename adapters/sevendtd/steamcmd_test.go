@@ -1,11 +1,14 @@
 package sevendtd
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/cheartl-Lxh/realmdeck/internal/adapter"
 	"github.com/cheartl-Lxh/realmdeck/internal/config"
 )
 
@@ -56,5 +59,49 @@ func TestSteamCMDArgsAndServerConfigUpdate(t *testing.T) {
 	}
 	if strings.Contains(s, `<!-- <property name="UserDataFolder"`) {
 		t.Errorf("UserDataFolder stayed commented out:\n%s", s)
+	}
+}
+
+func TestSevenDTDLocalImportAndSettingsRoundTrip(t *testing.T) {
+	ad := NewAdapter()
+	instDir := t.TempDir()
+	localSrc := t.TempDir()
+	binName := "7DaysToDieServer.x86_64"
+	if runtime.GOOS == "windows" {
+		binName = "7DaysToDieServer.exe"
+	}
+	_ = os.WriteFile(filepath.Join(localSrc, binName), []byte("exe"), 0o750)
+	_ = os.WriteFile(filepath.Join(localSrc, "serverconfig.xml"), []byte("<ServerSettings>\n</ServerSettings>\n"), 0o640)
+
+	inst := &config.Instance{
+		ID: "7dtd-wiz", Game: "7dtd", DisplayName: "Wiz", ServerDir: "server", SaveDir: "saves",
+		Ports: config.PortsConfig{GameTCP: 26900, TelnetTCP: 8081},
+		Guard: config.GuardCfg{MemoryThresholdMB: 6144},
+	}
+	if st := ad.CheckInstalled(inst, instDir); st.Installed {
+		t.Fatal("expected not installed initially")
+	}
+	if err := ad.InstallServer(context.Background(), inst, instDir, adapter.InstallOptions{Source: "local", LocalDir: localSrc}, func(int, string) {}); err != nil {
+		t.Fatalf("local import failed: %v", err)
+	}
+	if st := ad.CheckInstalled(inst, instDir); !st.Installed {
+		t.Fatalf("expected installed after local import: %+v", st)
+	}
+	inst.GameWorld = "Navezgane"
+	inst.GameName = "WizSave"
+	if err := ad.ApplySettings(inst, instDir, filepath.Join(instDir, "saves"), map[string]string{
+		"ServerName":           "My 7DTD",
+		"ServerPassword":       "secret123",
+		"ServerMaxPlayerCount": "12",
+		"GameDifficulty":       "3",
+	}); err != nil {
+		t.Fatalf("ApplySettings failed: %v", err)
+	}
+	read, err := ad.ReadSettings(inst, instDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read["ServerName"] != "My 7DTD" || read["ServerMaxPlayerCount"] != "12" || read["GameDifficulty"] != "3" {
+		t.Fatalf("unexpected ReadSettings: %+v", read)
 	}
 }

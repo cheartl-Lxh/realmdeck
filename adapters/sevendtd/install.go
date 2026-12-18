@@ -1,0 +1,291 @@
+package sevendtd
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+
+	"github.com/cheartl-Lxh/realmdeck/internal/adapter"
+	"github.com/cheartl-Lxh/realmdeck/internal/config"
+	"github.com/cheartl-Lxh/realmdeck/internal/installer"
+)
+
+const (
+	steamCMDWinURL   = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip"
+	steamCMDLinuxURL = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz"
+)
+
+var (
+	reXMLProp       = regexp.MustCompile(`<property\s+name="([^"]+)"\s+value="([^"]*)"\s*/>`)
+	reSteamProgress = regexp.MustCompile(`progress:\s*([0-9]+(?:\.[0-9]+)?)`)
+)
+
+func (a *Adapter) CheckInstalled(_ *config.Instance, instDir string) adapter.InstallStatus {
+	srvDir := filepath.Join(instDir, "server")
+	if runtime.GOOS == "windows" {
+		bin := filepath.Join(srvDir, "7DaysToDieServer.exe")
+		if _, err := os.Stat(bin); err == nil {
+			return adapter.InstallStatus{Installed: true, Executable: bin, Message: "服务端已就绪（7DaysToDieServer.exe）"}
+		}
+		return adapter.InstallStatus{
+			Installed:   false,
+			Message:     "未检测到七日杀服务端",
+			MissingHint: "请通过 SteamCMD 自动下载或导入本地 7DaysToDieServer.exe 所在目录",
+		}
+	}
+	for _, name := range []string{"7DaysToDieServer.x86_64", "startserver.sh"} {
+		bin := filepath.Join(srvDir, name)
+		if _, err := os.Stat(bin); err == nil {
+			return adapter.InstallStatus{Installed: true, Executable: bin, Message: "服务端已就绪（" + name + "）"}
+		}
+	}
+	return adapter.InstallStatus{
+		Installed:   false,
+		Message:     "未检测到七日杀服务端",
+		MissingHint: "请通过 SteamCMD 自动下载或导入本地 7DaysToDieServer.x86_64 所在目录",
+	}
+}
+
+func (a *Adapter) ListVersions(_ context.Context) ([]adapter.VersionOption, error) {
+	return a.Spec().Setup.Versions, nil
+}
+
+func (a *Adapter) InstallServer(ctx context.Context, inst *config.Instance, instDir string, opts adapter.InstallOptions, progress func(pct int, msg string)) error {
+	srvDir := filepath.Join(instDir, "server")
+	if opts.Source == "local" {
+		src := strings.TrimSpace(opts.LocalDir)
+		if src == "" {
+			return fmt.Errorf("local_dir is required")
+		}
+		if err := validateLocalServerDir(src); err != nil {
+			return err
+		}
+		progress(15, "正在从本地目录导入七日杀服务端文件…")
+		skip := map[string]bool{"saves": true, "logs": true}
+		if err := installer.CopyDirSafe(src, srvDir, skip); err != nil {
+			return fmt.Errorf("import local 7dtd server: %w", err)
+		}
+		if st := a.CheckInstalled(inst, instDir); !st.Installed {
+			return fmt.Errorf("imported directory missing server executable")
+		}
+		progress(100, "本地服务端导入完成")
+		return nil
+	}
+
+	if opts.DataDir == "" {
+		return fmt.Errorf("data_dir is required for steamcmd install")
+	}
+	steamBin, err := a.ensureSteamCMD(ctx, opts.DataDir, progress)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(srvDir, 0o750); err != nil {
+		return err
+	}
+
+	branch := strings.TrimSpace(opts.Version)
+	if branch == "" {
+		branch = inst.Version
+	}
+	if branch == "" {
+		branch = "public"
+	}
+	args := buildSteamCMDArgs(srvDir, branch, opts.SteamUser, opts.SteamPass)
+	progress(20, fmt.Sprintf("正在通过 SteamCMD 下载七日杀服务端（分支 %s）…", branch))
+
+	cmd := exec.CommandContext(ctx, steamBin, args...)
+	cmd.Dir = filepath.Dir(steamBin)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	cmd.Stderr = cmd.Stdout
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start steamcmd: %w", err)
+	}
+
+	sc := bufio.NewScanner(stdout)
+	lastPct := 20
+	var tail []string
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		if len(tail) >= 6 {
+			tail = tail[1:]
+		}
+		tail = append(tail, line)
+		if m := reSteamProgress.FindStringSubmatch(line); len(m) == 2 {
+			if f, err := strconv.ParseFloat(m[1], 64); err == nil {
+				pct := 20 + int(f*0.75)
+				if pct > 95 {
+					pct = 95
+				}
+				if pct > lastPct {
+					lastPct = pct
+				}
+				progress(lastPct, line)
+			}
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		return fmt.Errorf("steamcmd failed (%w): %s", err, strings.Join(tail, " | "))
+	}
+	if st := a.CheckInstalled(inst, instDir); !st.Installed {
+		return fmt.Errorf("steamcmd finished but server executable not found in %s", srvDir)
+	}
+	progress(100, "七日杀服务端安装完成")
+	return nil
+}
+
+func (a *Adapter) ensureSteamCMD(ctx context.Context, dataDir string, progress func(pct int, msg string)) (string, error) {
+	scDir := filepath.Join(dataDir, "runtimes", "steamcmd")
+	exeName := "steamcmd.sh"
+	dlURL := steamCMDLinuxURL
+	if runtime.GOOS == "windows" {
+		exeName = "steamcmd.exe"
+		dlURL = steamCMDWinURL
+	}
+	if a.SteamCMDDownloadURL != "" {
+		dlURL = a.SteamCMDDownloadURL
+	}
+	binPath := filepath.Join(scDir, exeName)
+	if _, err := os.Stat(binPath); err == nil {
+		return binPath, nil
+	}
+	progress(5, "首次安装，正在下载 SteamCMD 运行时…")
+	ext := ".tar.gz"
+	if strings.HasSuffix(strings.ToLower(dlURL), ".zip") {
+		ext = ".zip"
+	}
+	archPath := filepath.Join(scDir, "steamcmd-download"+ext)
+	defer func() { _ = os.Remove(archPath) }()
+
+	if err := installer.DownloadFile(ctx, a.HTTPClient, dlURL, archPath, func(pct int) {
+		progress(5+pct/10, fmt.Sprintf("正在下载 SteamCMD（%d%%）…", pct))
+	}); err != nil {
+		return "", err
+	}
+	progress(16, "正在解压 SteamCMD…")
+	if ext == ".zip" {
+		if err := installer.ExtractZipSafe(archPath, scDir); err != nil {
+			return "", err
+		}
+	} else {
+		if err := installer.ExtractTarGzSafe(archPath, scDir); err != nil {
+			return "", err
+		}
+	}
+	if _, err := os.Stat(binPath); err != nil {
+		return "", fmt.Errorf("steamcmd executable %s missing after extract", exeName)
+	}
+	return binPath, nil
+}
+
+func validateLocalServerDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		if _, err := os.Stat(filepath.Join(dir, "7DaysToDieServer.exe")); err != nil {
+			return fmt.Errorf("目录 %s 下未找到 7DaysToDieServer.exe", dir)
+		}
+		return nil
+	}
+	for _, n := range []string{"7DaysToDieServer.x86_64", "startserver.sh"} {
+		if _, err := os.Stat(filepath.Join(dir, n)); err == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("目录 %s 下未找到 7DaysToDieServer.x86_64 或 startserver.sh", dir)
+}
+
+func buildSteamCMDArgs(installDir, branch, user, pass string) []string {
+	if strings.TrimSpace(user) == "" {
+		return SteamCMDInstallArgs(installDir, branch)
+	}
+	args := []string{"+force_install_dir", installDir, "+login", user}
+	if pass != "" {
+		args = append(args, pass)
+	}
+	args = append(args, "+app_update", AppID)
+	if branch != "" && branch != "public" {
+		args = append(args, "-beta", branch)
+	}
+	return append(args, "validate", "+quit")
+}
+
+func (a *Adapter) ReadSettings(inst *config.Instance, instDir string) (map[string]string, error) {
+	out := map[string]string{
+		"game_world":           inst.GameWorld,
+		"game_name":            inst.GameName,
+		"GameDifficulty":       "2",
+		"DayNightLength":       "60",
+		"ServerName":           inst.DisplayName,
+		"ServerMaxPlayerCount": "8",
+		"EACEnabled":           "true",
+		"memory_threshold_mb":  strconv.Itoa(inst.Guard.MemoryThresholdMB),
+	}
+	xmlPath := filepath.Join(instDir, "server", "serverconfig.xml")
+	raw, err := os.ReadFile(xmlPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return out, nil
+		}
+		return nil, err
+	}
+	for _, m := range reXMLProp.FindAllStringSubmatch(string(raw), -1) {
+		k, v := m[1], m[2]
+		switch k {
+		case "GameDifficulty", "DayNightLength", "ServerName", "ServerMaxPlayerCount", "EACEnabled":
+			out[k] = v
+		case "GameWorld":
+			if out["game_world"] == "" {
+				out["game_world"] = v
+			}
+		case "GameName":
+			if out["game_name"] == "" {
+				out["game_name"] = v
+			}
+		}
+	}
+	return out, nil
+}
+
+func (a *Adapter) ApplySettings(inst *config.Instance, instDir, saveRoot string, values map[string]string) error {
+	xmlPath := filepath.Join(instDir, "server", "serverconfig.xml")
+	if _, err := os.Stat(xmlPath); os.IsNotExist(err) {
+		base := "<ServerSettings>\n</ServerSettings>\n"
+		if err := writeFileAtomic(xmlPath, []byte(base)); err != nil {
+			return err
+		}
+	}
+	if err := ApplyServerConfig(xmlPath, inst, saveRoot); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(xmlPath)
+	if err != nil {
+		return err
+	}
+	text := string(raw)
+	for _, key := range []string{"GameDifficulty", "DayNightLength", "ServerName", "ServerMaxPlayerCount", "EACEnabled"} {
+		if v := strings.TrimSpace(values[key]); v != "" {
+			if strings.ContainsAny(v, "\"<>\r\n") {
+				return fmt.Errorf("invalid characters in %s", key)
+			}
+			text = setXMLProperty(text, key, v)
+		}
+	}
+	if pw, ok := values["ServerPassword"]; ok && pw != "" {
+		if strings.ContainsAny(pw, "\"<>\r\n") {
+			return fmt.Errorf("invalid characters in ServerPassword")
+		}
+		text = setXMLProperty(text, "ServerPassword", pw)
+	}
+	return writeFileAtomic(xmlPath, []byte(text))
+}

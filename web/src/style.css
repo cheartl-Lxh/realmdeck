@@ -164,3 +164,22 @@ dialog {
 dialog:modal { overscroll-behavior: contain; }
 dialog::backdrop { background: rgb(0 0 0 / 0.5); overflow: hidden; overscroll-behavior: contain; }
 dialog h1 { margin: 0 0 0.75rem; font-size: 1.1rem; }
+
+.stepper {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 0.5rem; margin-bottom: 1rem;
+}
+.step-btn {
+  display: flex; align-items: center; gap: 0.4rem; justify-content: flex-start;
+  padding: 0.55rem 0.75rem; text-align: left; white-space: normal;
+}
+.step-btn.done { border-color: var(--brand); color: var(--brand); }
+.game-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
+.game-card {
+  border: 1px solid var(--border); border-radius: 10px; padding: 0.85rem;
+  background: var(--bg); cursor: pointer; text-align: left; white-space: normal;
+  display: flex; flex-direction: column; gap: 0.35rem;
+}
+.game-card.selected { border-color: var(--brand); outline: 2px solid color-mix(in srgb, var(--brand) 30%, transparent); }
+.progress-bar { width: 100%; height: 10px; accent-color: var(--brand); }
+.banner.ok { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, transparent); }

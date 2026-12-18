@@ -143,6 +143,17 @@ type StatusSummary struct {
 	AuditCount      int
 }
 
+type JobEntry struct {
+	ID         int64  `json:"id"`
+	InstanceID string `json:"instance_id"`
+	JobType    string `json:"job_type"`
+	Status     string `json:"status"`
+	Progress   int    `json:"progress"`
+	ErrorMsg   string `json:"error_msg,omitempty"`
+	StartedAt  string `json:"started_at"`
+	FinishedAt string `json:"finished_at,omitempty"`
+}
+
 func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return nil, fmt.Errorf("mkdir db dir: %w", err)
@@ -257,6 +268,46 @@ func (s *Store) StartJob(instanceID, jobType string) (int64, error) {
 		return 0, err
 	}
 	return res.LastInsertId()
+}
+
+func (s *Store) UpdateJobProgress(id int64, progress int) error {
+	if progress < 0 {
+		progress = 0
+	}
+	if progress > 100 {
+		progress = 100
+	}
+	_, err := s.sql.Exec(`UPDATE job SET progress = ? WHERE id = ?`, progress, id)
+	return err
+}
+
+func (s *Store) FinishJob(id int64, status, errMsg string) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	progress := 100
+	if status != "succeeded" {
+		// Preserve current progress on failed/interrupted jobs.
+		_ = s.sql.QueryRow(`SELECT progress FROM job WHERE id = ?`, id).Scan(&progress)
+	}
+	_, err := s.sql.Exec(`
+		UPDATE job SET status = ?, progress = ?, error_msg = ?, finished_at = ?
+		WHERE id = ?
+	`, status, progress, errMsg, now, id)
+	return err
+}
+
+func (s *Store) GetLatestJob(instanceID, jobType string) (*JobEntry, error) {
+	var j JobEntry
+	err := s.sql.QueryRow(`
+		SELECT id, instance_id, job_type, status, progress, error_msg, started_at, finished_at
+		FROM job WHERE instance_id = ? AND job_type = ? ORDER BY id DESC LIMIT 1
+	`, instanceID, jobType).Scan(&j.ID, &j.InstanceID, &j.JobType, &j.Status, &j.Progress, &j.ErrorMsg, &j.StartedAt, &j.FinishedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &j, nil
 }
 
 func (s *Store) RecoverInterruptedJobs() (int64, error) {

@@ -1,0 +1,543 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { api } from '../api'
+import InstanceOps from './InstanceOps.vue'
+
+export interface FieldOption {
+  value: string
+  label: string
+}
+
+export interface FieldSpec {
+  key: string
+  label: string
+  type: string
+  default?: string
+  placeholder?: string
+  required?: boolean
+  secret?: boolean
+  help?: string
+  options?: FieldOption[]
+}
+
+export interface VersionOption {
+  id: string
+  label: string
+  description?: string
+}
+
+export interface SetupSpec {
+  summary?: string
+  supports_auto_install?: boolean
+  supports_local_import?: boolean
+  allow_custom_version?: boolean
+  version_hint?: string
+  local_import_hint?: string
+  supports_steam_auth?: boolean
+  versions?: VersionOption[]
+  world_fields?: FieldSpec[]
+  server_fields?: FieldSpec[]
+}
+
+export interface AdapterInfo {
+  id: string
+  name: string
+  setup?: SetupSpec
+}
+
+interface InstallResponse {
+  status: {
+    installed: boolean
+    executable?: string
+    message: string
+    missing_hint?: string
+  }
+  installing: boolean
+  message: string
+  job?: {
+    id: number
+    status: string
+    progress: number
+    error_msg?: string
+  } | null
+}
+
+interface SettingsResponse {
+  schema: SetupSpec
+  ports: Record<string, number>
+  values: Record<string, string>
+  version: string
+  instance: {
+    id: string
+    display_name: string
+    game: string
+    version: string
+    game_world: string
+    game_name: string
+  }
+}
+
+const props = defineProps<{
+  adapters: AdapterInfo[]
+  existingIds: string[]
+  resumeInstanceId?: string
+}>()
+
+const emit = defineEmits<{
+  notify: [msg: string]
+  error: [msg: string]
+  started: [id: string]
+  refresh: []
+}>()
+
+const step = ref<1 | 2 | 3 | 4 | 5>(1)
+const instanceId = ref('')
+const selectedGame = ref('7dtd')
+const displayName = ref('')
+const customId = ref('')
+
+const versions = ref<VersionOption[]>([])
+const installSource = ref<'auto' | 'local'>('auto')
+const selectedVersion = ref('')
+const customVersion = ref('')
+const localDir = ref('')
+const steamUser = ref('')
+const steamPass = ref('')
+const installState = ref<InstallResponse | null>(null)
+let pollTimer: number | null = null
+
+const settingsData = ref<SettingsResponse | null>(null)
+const formValues = ref<Record<string, string>>({})
+const needsWorldConfirm = ref(false)
+const creating = ref(false)
+const savingSettings = ref(false)
+const starting = ref(false)
+
+const activeAdapter = computed(() => props.adapters.find((a) => a.id === selectedGame.value) || props.adapters[0])
+const installedReady = computed(() => Boolean(installState.value?.status?.installed))
+
+function suggestId(game: string): string {
+  const prefix = game.replace(/[^a-z0-9]/g, '') || 'srv'
+  for (let i = 1; i <= 99; i++) {
+    const candidate = `${prefix}-${String(i).padStart(2, '0')}`
+    if (!props.existingIds.includes(candidate)) return candidate
+  }
+  return `${prefix}-${Date.now().toString().slice(-4)}`
+}
+
+function stopPoll() {
+  if (pollTimer !== null) {
+    window.clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+function pickGame(id: string) {
+  selectedGame.value = id
+  if (!customId.value || props.adapters.some((a) => customId.value.startsWith(a.id + '-'))) {
+    customId.value = suggestId(id)
+  }
+}
+
+async function loadStep2() {
+  if (!instanceId.value) return
+  try {
+    const instInfo = await api<{ instance: { game: string; version: string } }>(`/api/instances/${instanceId.value}`)
+    selectedGame.value = instInfo.instance.game
+    const [vers, instRes] = await Promise.all([
+      api<VersionOption[]>(`/api/adapters/${selectedGame.value}/versions`),
+      api<InstallResponse>(`/api/instances/${instanceId.value}/install`),
+    ])
+    versions.value = vers || []
+    if (!selectedVersion.value) {
+      selectedVersion.value = instInfo.instance.version || vers?.[0]?.id || ''
+    }
+    installState.value = instRes
+    if (instRes.installing && pollTimer === null) {
+      pollTimer = window.setInterval(() => void refreshInstall(), 1000)
+    }
+  } catch (e) {
+    emit('error', (e as Error).message)
+  }
+}
+
+async function refreshInstall() {
+  if (!instanceId.value) return
+  try {
+    const res = await api<InstallResponse>(`/api/instances/${instanceId.value}/install`)
+    installState.value = res
+    if (!res.installing) {
+      stopPoll()
+      if (res.job?.status === 'succeeded' && res.status.installed) {
+        emit('notify', '服务端已安装就绪，可以继续配置世界与服务器参数。')
+        emit('refresh')
+      } else if (res.job?.status === 'failed' && res.job.error_msg) {
+        emit('error', `安装失败：${res.job.error_msg}`)
+      }
+    }
+  } catch {
+    stopPoll()
+  }
+}
+
+async function loadStep3() {
+  if (!instanceId.value) return
+  try {
+    const res = await api<SettingsResponse>(`/api/instances/${instanceId.value}/settings`)
+    settingsData.value = res
+    const next: Record<string, string> = {}
+    for (const f of [...(res.schema.world_fields || []), ...(res.schema.server_fields || [])]) {
+      next[f.key] = res.values?.[f.key] ?? f.default ?? ''
+    }
+    formValues.value = next
+    needsWorldConfirm.value = false
+  } catch (e) {
+    emit('error', (e as Error).message)
+  }
+}
+
+watch(
+  () => props.resumeInstanceId,
+  async (id) => {
+    stopPoll()
+    if (!id) {
+      instanceId.value = ''
+      step.value = 1
+      if (props.adapters.length > 0 && !props.adapters.some((a) => a.id === selectedGame.value)) {
+        selectedGame.value = props.adapters[0].id
+      }
+      customId.value = suggestId(selectedGame.value)
+      return
+    }
+    instanceId.value = id
+    await loadStep2()
+    step.value = installState.value?.status?.installed ? 3 : 2
+    if (step.value === 3) await loadStep3()
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(stopPoll)
+
+async function createInstanceStep() {
+  creating.value = true
+  try {
+    const id = customId.value.trim()
+    await api('/api/instances', {
+      method: 'POST',
+      body: JSON.stringify({
+        id,
+        display_name: displayName.value.trim() || id,
+        game: selectedGame.value,
+      }),
+    })
+    instanceId.value = id
+    selectedVersion.value = ''
+    emit('notify', `已创建实例 ${id} 并分配端口，请继续选择版本并安装服务端。`)
+    emit('refresh')
+    step.value = 2
+    await loadStep2()
+  } catch (e) {
+    emit('error', (e as Error).message)
+  } finally {
+    creating.value = false
+  }
+}
+
+async function startInstall() {
+  if (!instanceId.value) return
+  const ver = customVersion.value.trim() || selectedVersion.value
+  try {
+    await api(`/api/instances/${instanceId.value}/install`, {
+      method: 'POST',
+      body: JSON.stringify({
+        source: installSource.value,
+        version: ver,
+        local_dir: localDir.value.trim(),
+        steam_user: steamUser.value.trim(),
+        steam_pass: steamPass.value,
+      }),
+    })
+    steamPass.value = ''
+    emit('notify', installSource.value === 'local' ? '正在导入本地服务端目录…' : '已启动服务端下载任务…')
+    await refreshInstall()
+    stopPoll()
+    pollTimer = window.setInterval(() => void refreshInstall(), 1000)
+  } catch (e) {
+    emit('error', (e as Error).message)
+  }
+}
+
+async function goStep(target: 1 | 2 | 3 | 4 | 5) {
+  if (target > 1 && !instanceId.value) return
+  if (target >= 3 && !installedReady.value) {
+    emit('error', '请先完成服务端下载或导入，就绪后再设置世界与服务器参数。')
+    return
+  }
+  step.value = target
+  if (target === 2) await loadStep2()
+  if (target === 3) await loadStep3()
+}
+
+async function saveSettingsStep(confirmWorld: boolean) {
+  if (!instanceId.value) return
+  savingSettings.value = true
+  try {
+    await api(`/api/instances/${instanceId.value}/settings`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        values: formValues.value,
+        confirm_world_change: confirmWorld,
+      }),
+    })
+    needsWorldConfirm.value = false
+    emit('notify', '世界与服务器设置已保存。')
+    emit('refresh')
+    step.value = 4
+  } catch (e) {
+    const err = e as Error & { status?: number }
+    if (err.status === 409 && !confirmWorld) {
+      needsWorldConfirm.value = true
+      return
+    }
+    emit('error', err.message)
+  } finally {
+    savingSettings.value = false
+  }
+}
+
+async function launchServer() {
+  if (!instanceId.value) return
+  starting.value = true
+  try {
+    const r = await api<{ pid?: number }>(`/api/instances/${instanceId.value}/start`, { method: 'POST' })
+    emit('notify', `实例 ${instanceId.value} 已启动${r.pid ? ` (PID ${r.pid})` : ''}！`)
+    emit('started', instanceId.value)
+  } catch (e) {
+    emit('error', (e as Error).message)
+  } finally {
+    starting.value = false
+  }
+}
+</script>
+
+<template>
+  <section class="card" aria-label="我要开服向导">
+    <div class="row" style="justify-content: space-between; margin-bottom: 0.75rem">
+      <div>
+        <h2>我要开服（引导向导）</h2>
+        <span class="muted">按游戏适配专属步骤：选游戏 → 下版本/服务端 → 世界与服务器设置 → 模组 → 开服</span>
+      </div>
+      <span v-if="instanceId" class="pill">当前实例：{{ instanceId }}</span>
+    </div>
+
+    <div class="stepper" role="navigation" aria-label="开服步骤">
+      <button type="button" class="step-btn" :class="{ active: step === 1, done: !!instanceId && step > 1 }" @click="goStep(1)">
+        1. 选择游戏
+      </button>
+      <button type="button" class="step-btn" :class="{ active: step === 2, done: installedReady && step > 2 }" :disabled="!instanceId" @click="goStep(2)">
+        2. 服务端安装
+      </button>
+      <button type="button" class="step-btn" :class="{ active: step === 3, done: step > 3 }" :disabled="!installedReady" @click="goStep(3)">
+        3. 世界与服务器设置
+      </button>
+      <button type="button" class="step-btn" :class="{ active: step === 4, done: step > 4 }" :disabled="!installedReady" @click="goStep(4)">
+        4. 模组 / 插件
+      </button>
+      <button type="button" class="step-btn" :class="{ active: step === 5 }" :disabled="!installedReady" @click="goStep(5)">
+        5. 一键开服
+      </button>
+    </div>
+
+    <!-- Step 1: Select game & create instance -->
+    <form v-if="step === 1" @submit.prevent="createInstanceStep">
+      <div class="game-grid">
+        <button
+          v-for="ad in adapters"
+          :key="ad.id"
+          type="button"
+          class="game-card"
+          :class="{ selected: selectedGame === ad.id }"
+          @click="pickGame(ad.id)"
+        >
+          <strong>{{ ad.name }}</strong>
+          <span class="muted">{{ ad.setup?.summary || ad.id }}</span>
+        </button>
+      </div>
+      <div class="field-grid">
+        <div class="field">
+          <label for="wiz-display">服务器昵称</label>
+          <input id="wiz-display" v-model="displayName" placeholder="例如：周末和朋友开荒服" />
+        </div>
+        <div class="field">
+          <label for="wiz-id">实例短 ID（小写字母/数字/-/_）*</label>
+          <input id="wiz-id" v-model="customId" required autocorrect="off" autocapitalize="none" spellcheck="false" />
+        </div>
+      </div>
+      <button type="submit" class="primary" :disabled="creating">{{ creating ? '创建中…' : '创建实例并前往下载服务端 →' }}</button>
+    </form>
+
+    <!-- Step 2: Version & Server install / local import -->
+    <div v-else-if="step === 2">
+      <div v-if="installState" class="banner" :class="{ ok: installedReady, error: installState.job?.status === 'failed' }">
+        <strong>{{ installState.status.message }}</strong>
+        <span v-if="installState.status.executable"> · <code>{{ installState.status.executable }}</code></span>
+        <span v-else-if="installState.status.missing_hint"> — {{ installState.status.missing_hint }}</span>
+      </div>
+
+      <div v-if="installState?.installing || installState?.job" style="margin-bottom: 1rem">
+        <div class="row" style="justify-content: space-between; margin-bottom: 0.25rem">
+          <span class="muted">{{ installState.message || installState.job?.status }}</span>
+          <span class="muted">{{ installState.job?.progress ?? 0 }}%</span>
+        </div>
+        <progress class="progress-bar" :value="installState.job?.progress ?? 0" max="100"></progress>
+      </div>
+
+      <div class="row" style="margin-bottom: 0.85rem">
+        <button
+          v-if="activeAdapter?.setup?.supports_auto_install !== false"
+          type="button"
+          :class="{ primary: installSource === 'auto' }"
+          @click="installSource = 'auto'"
+        >自动下载安装</button>
+        <button
+          v-if="activeAdapter?.setup?.supports_local_import !== false"
+          type="button"
+          :class="{ primary: installSource === 'local' }"
+          @click="installSource = 'local'"
+        >导入本机已有服务端</button>
+        <button type="button" @click="refreshInstall">重新检测服务端</button>
+      </div>
+
+      <form v-if="installSource === 'auto'" @submit.prevent="startInstall">
+        <p v-if="activeAdapter?.setup?.version_hint" class="muted">{{ activeAdapter.setup.version_hint }}</p>
+        <div class="field-grid">
+          <div class="field">
+            <label for="wiz-ver">选择服务端版本</label>
+            <select id="wiz-ver" v-model="selectedVersion">
+              <option v-for="v in versions" :key="v.id" :value="v.id">{{ v.label }}</option>
+            </select>
+          </div>
+          <div v-if="activeAdapter?.setup?.allow_custom_version" class="field">
+            <label for="wiz-custom-ver">或手动指定分支 / Tag（可选）</label>
+            <input id="wiz-custom-ver" v-model="customVersion" placeholder="留空则使用左侧所选版本" />
+          </div>
+        </div>
+        <div v-if="activeAdapter?.setup?.supports_steam_auth" class="field-grid">
+          <div class="field">
+            <label for="wiz-st-user">Steam 账号（仅旧版非匿名分支需要）</label>
+            <input id="wiz-st-user" v-model="steamUser" placeholder="公开版请留空走匿名下载" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="wiz-st-pass">Steam 密码（不落盘保存）</label>
+            <input id="wiz-st-pass" v-model="steamPass" type="password" placeholder="匿名下载请留空" autocomplete="off" />
+          </div>
+        </div>
+        <div class="row">
+          <button type="submit" class="primary" :disabled="installState?.installing">
+            {{ installState?.installing ? '正在安装中…' : installedReady ? '重新校验 / 更新服务端' : '开始下载安装服务端' }}
+          </button>
+          <button type="button" class="primary" :disabled="!installedReady" @click="goStep(3)">下一步：世界与服务器设置 →</button>
+        </div>
+      </form>
+
+      <form v-else @submit.prevent="startInstall">
+        <p v-if="activeAdapter?.setup?.local_import_hint" class="muted">{{ activeAdapter.setup.local_import_hint }}</p>
+        <div class="field">
+          <label for="wiz-local-dir">本地服务端绝对路径 *</label>
+          <input id="wiz-local-dir" v-model="localDir" required placeholder="例如：D:\Games\7DTDServer 或 /opt/tshock" />
+        </div>
+        <div class="row">
+          <button type="submit" class="primary" :disabled="installState?.installing">
+            {{ installState?.installing ? '正在导入…' : '导入服务端文件' }}
+          </button>
+          <button type="button" class="primary" :disabled="!installedReady" @click="goStep(3)">下一步：世界与服务器设置 →</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Step 3: Game-specific World & Server settings -->
+    <form v-else-if="step === 3 && settingsData" @submit.prevent="saveSettingsStep(needsWorldConfirm)">
+      <p class="banner">
+        已自动分配不冲突端口：
+        <code v-if="settingsData.ports.game_tcp">TCP {{ settingsData.ports.game_tcp }}</code>
+        <code v-if="settingsData.ports.game_udp_start"> · UDP {{ settingsData.ports.game_udp_start }}-{{ settingsData.ports.game_udp_end }}</code>
+        <code v-if="settingsData.ports.telnet_tcp"> · Telnet {{ settingsData.ports.telnet_tcp }}</code>
+        <code v-if="settingsData.ports.web_dashboard_tcp"> · REST {{ settingsData.ports.web_dashboard_tcp }}</code>
+      </p>
+
+      <h3>世界设置</h3>
+      <div class="field-grid">
+        <div v-for="f in settingsData.schema.world_fields || []" :key="f.key" class="field">
+          <label :for="`set-${f.key}`">{{ f.label }}<span v-if="f.required"> *</span></label>
+          <select v-if="f.type === 'select'" :id="`set-${f.key}`" v-model="formValues[f.key]">
+            <option v-for="opt in f.options || []" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+          </select>
+          <input
+            v-else
+            :id="`set-${f.key}`"
+            v-model="formValues[f.key]"
+            :type="f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'"
+            :placeholder="f.placeholder"
+            :required="f.required"
+            @input="needsWorldConfirm = false"
+          />
+          <span v-if="f.help" class="muted">{{ f.help }}</span>
+        </div>
+      </div>
+
+      <h3 style="margin-top: 0.75rem">服务器设置</h3>
+      <div class="field-grid">
+        <div v-for="f in settingsData.schema.server_fields || []" :key="f.key" class="field">
+          <label :for="`set-${f.key}`">{{ f.label }}<span v-if="f.required"> *</span></label>
+          <select v-if="f.type === 'select'" :id="`set-${f.key}`" v-model="formValues[f.key]">
+            <option v-for="opt in f.options || []" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+          </select>
+          <input
+            v-else
+            :id="`set-${f.key}`"
+            v-model="formValues[f.key]"
+            :type="f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text'"
+            :placeholder="f.placeholder"
+            :required="f.required"
+            autocomplete="off"
+          />
+          <span v-if="f.help" class="muted">{{ f.help }}</span>
+        </div>
+      </div>
+
+      <p v-if="needsWorldConfirm" class="banner error" role="alert">
+        检测到世界/存档绑定变更，可能开启新存档。如确认变更，请再次点击“确认变更并保存”。
+      </p>
+      <div class="row">
+        <button type="button" @click="goStep(2)">← 上一步</button>
+        <button type="submit" :class="needsWorldConfirm ? 'danger' : 'primary'" :disabled="savingSettings">
+          {{ needsWorldConfirm ? '确认变更并保存 →' : '保存设置并下一步 →' }}
+        </button>
+      </div>
+    </form>
+    <p v-else-if="step === 3" class="muted">正在加载配置表单…</p>
+
+    <!-- Step 4: Optional Mods / Plugins -->
+    <div v-else-if="step === 4">
+      <InstanceOps :instance-id="instanceId" tab="mods" @notify="(m) => emit('notify', m)" @error="(m) => emit('error', m)" @refresh="emit('refresh')" />
+      <div class="row" style="margin-top: 0.85rem">
+        <button type="button" @click="goStep(3)">← 上一步</button>
+        <button type="button" class="primary" @click="goStep(5)">完成模组配置，前往开服 →</button>
+      </div>
+    </div>
+
+    <!-- Step 5: Launch -->
+    <div v-else-if="step === 5">
+      <div class="banner ok">
+        一切就绪！实例 <strong>{{ instanceId }}</strong>（{{ activeAdapter?.name }} · 版本 <code>{{ selectedVersion || settingsData?.version || 'public' }}</code>）已完成服务端安装与世界/服务器配置。
+      </div>
+      <div class="row">
+        <button type="button" @click="goStep(4)">← 返回模组</button>
+        <button type="button" class="primary" :disabled="starting" @click="launchServer">
+          {{ starting ? '正在启动…' : '立即开服并进入控制台' }}
+        </button>
+      </div>
+    </div>
+  </section>
+</template>

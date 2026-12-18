@@ -27,14 +27,17 @@ func (a *Adapter) restClient(inst *config.Instance, instDir string) (*RestClient
 	}, nil
 }
 
+func binaryCandidates() []string {
+	if runtime.GOOS == "windows" {
+		return []string{"TShock.Server.exe", "TerrariaServer.exe", "TShock.Server"}
+	}
+	return []string{"TShock.Server", "TShock.Server.exe", "TerrariaServer.exe"}
+}
+
 func (a *Adapter) ResolveCommand(inst *config.Instance, instDir string) (string, []string, string, error) {
 	srvDir := filepath.Join(instDir, "server")
-	candidates := []string{"TShock.Server", "TShock.Server.exe", "TerrariaServer.exe"}
-	if runtime.GOOS == "windows" {
-		candidates = []string{"TShock.Server.exe", "TerrariaServer.exe", "TShock.Server"}
-	}
 	bin := ""
-	for _, c := range candidates {
+	for _, c := range binaryCandidates() {
 		p := filepath.Join(srvDir, c)
 		if _, err := os.Stat(p); err == nil {
 			bin = p

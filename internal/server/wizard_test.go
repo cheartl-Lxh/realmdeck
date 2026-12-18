@@ -1,0 +1,146 @@
+package server
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cheartl-Lxh/realmdeck/adapters/sevendtd"
+	"github.com/cheartl-Lxh/realmdeck/adapters/tshock"
+	"github.com/cheartl-Lxh/realmdeck/internal/config"
+	"github.com/cheartl-Lxh/realmdeck/internal/db"
+)
+
+func makeTShockReleaseZip(t *testing.T, nestedTar bool) []byte {
+	t.Helper()
+	binName := "TShock.Server"
+	if runtime.GOOS == "windows" {
+		binName = "TShock.Server.exe"
+	}
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	if nestedTar {
+		var tarBuf bytes.Buffer
+		tw := tar.NewWriter(&tarBuf)
+		content := []byte("mock-tshock")
+		_ = tw.WriteHeader(&tar.Header{Name: binName, Mode: 0o750, Size: int64(len(content)), Typeflag: tar.TypeReg})
+		_, _ = tw.Write(content)
+		_ = tw.Close()
+		w, _ := zw.Create("TShock-linux.tar")
+		_, _ = w.Write(tarBuf.Bytes())
+	} else {
+		w, _ := zw.Create(binName)
+		_, _ = w.Write([]byte("mock-tshock"))
+	}
+	_ = zw.Close()
+	return zipBuf.Bytes()
+}
+
+func TestWizardInstallAndSettingsEndToEnd(t *testing.T) {
+	dataDir := t.TempDir()
+	st, err := db.Open(filepath.Join(dataDir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	zipBytes := makeTShockReleaseZip(t, true)
+	osToken, archToken := runtime.GOOS, runtime.GOARCH
+	if osToken == "windows" {
+		osToken = "win"
+	}
+	if archToken == "amd64" {
+		archToken = "x64"
+	}
+	assetName := "TShock-6.2.1-for-Terraria-1.4.5.8-" + osToken + "-" + archToken + "-Release.zip"
+
+	var ghSrv *httptest.Server
+	ghSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/download" {
+			_, _ = w.Write(zipBytes)
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"tag_name": "v6.2.1",
+			"name":     "v6.2.1",
+			"assets": []map[string]any{{
+				"name":                 assetName,
+				"browser_download_url": ghSrv.URL + "/download",
+			}},
+		}})
+	}))
+	defer ghSrv.Close()
+
+	tsAdapter := &tshock.Adapter{ReleasesAPIURL: ghSrv.URL + "/releases", HTTPClient: ghSrv.Client()}
+	srv := New(dataDir, "127.0.0.1:18080", "0.5.0-m2", st, sevendtd.NewAdapter(), tsAdapter)
+	srv.Probe = func(int) bool { return true }
+	srv.MinFreeBytes = 1024
+	_, do := loginTestServer(t, dataDir, srv)
+
+	// 1. Create instance -> not installed initially.
+	if r := do(http.MethodPost, "/api/instances", bytes.NewBufferString(`{"id":"wiz-ts","game":"tshock"}`), "application/json"); r.Code != http.StatusCreated {
+		t.Fatalf("create failed: %d %s", r.Code, r.Body.String())
+	}
+	if r := do(http.MethodGet, "/api/adapters/tshock/versions", nil, ""); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "v6.2.1") {
+		t.Fatalf("versions mismatch: %d %s", r.Code, r.Body.String())
+	}
+	if r := do(http.MethodGet, "/api/instances/wiz-ts/install", nil, ""); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"installed":false`) {
+		t.Fatalf("expected installed=false initially: %d %s", r.Code, r.Body.String())
+	}
+
+	// 2. Start auto install -> background job unpacks nested tar & prepares config.json.
+	if r := do(http.MethodPost, "/api/instances/wiz-ts/install",
+		bytes.NewBufferString(`{"source":"auto","version":"v6.2.1","steam_pass":"should-never-log"}`), "application/json"); r.Code != http.StatusAccepted {
+		t.Fatalf("start install failed: %d %s", r.Code, r.Body.String())
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	ready := false
+	for time.Now().Before(deadline) {
+		r := do(http.MethodGet, "/api/instances/wiz-ts/install", nil, "")
+		if strings.Contains(r.Body.String(), `"installed":true`) && strings.Contains(r.Body.String(), `"status":"succeeded"`) {
+			ready = true
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatalf("install job did not succeed: %s", do(http.MethodGet, "/api/instances/wiz-ts/install", nil, "").Body.String())
+	}
+
+	// Credentials must never appear in audit or event logs.
+	audits, _ := st.ListAudit(20)
+	for _, a := range audits {
+		if strings.Contains(a.ParamsSummary, "should-never-log") {
+			t.Fatalf("credential leaked into audit log: %+v", a)
+		}
+	}
+
+	// 3. Initial world & server settings save without 409; secret stays redacted on GET.
+	if r := do(http.MethodPut, "/api/instances/wiz-ts/settings",
+		bytes.NewBufferString(`{"values":{"game_name":"WizWorld","ServerName":"Friends TS","ServerPassword":"pw123","MaxSlots":"10","memory_threshold_mb":"2048"}}`),
+		"application/json"); r.Code != http.StatusOK {
+		t.Fatalf("initial settings save failed: %d %s", r.Code, r.Body.String())
+	}
+	getSet := do(http.MethodGet, "/api/instances/wiz-ts/settings", nil, "")
+	if getSet.Code != http.StatusOK || strings.Contains(getSet.Body.String(), "pw123") || !strings.Contains(getSet.Body.String(), "Friends TS") {
+		t.Fatalf("settings GET mismatch or secret leaked: %d %s", getSet.Code, getSet.Body.String())
+	}
+
+	// Changing game_name afterwards without confirm_world_change must return 409.
+	if r := do(http.MethodPut, "/api/instances/wiz-ts/settings",
+		bytes.NewBufferString(`{"values":{"game_name":"OtherWorld"}}`), "application/json"); r.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on unconfirmed world change, got %d %s", r.Code, r.Body.String())
+	}
+	inst, _ := config.LoadInstance(filepath.Join(dataDir, "instances", "wiz-ts", config.InstanceFilename))
+	if inst.Version != "v6.2.1" || inst.GameName != "WizWorld" || inst.Guard.MemoryThresholdMB != 2048 {
+		t.Fatalf("persisted instance mismatch: %+v", inst)
+	}
+}
