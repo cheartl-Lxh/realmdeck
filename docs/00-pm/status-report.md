@@ -90,4 +90,4 @@
 
 - **远端实测闭环（`LAPTOP-S0O2OK3I`）**：已配置免密 SSH（微软官方签名 `OpenSSH-Win64-v10.4.0.0.msi`）；`3d80764` / `7d76b86` CI 双端全绿；本机 4 项 UI 修补二次截图复测 4/4 PASS；真实 `7DaysToDieServer.exe`（`V 3.4.0 b10`）全链路实测通过（TC-11/09/05/03/06/08，`Error sending to console server:` = `0`，线上 `PID 2236` 全程存活），修复 `Localization.csv`、`.csv` 白名单、Windows TCP/UDP 端口探测与 `mods/` → `server/Mods/` 启服前自动同步（验证 `mods_synced` 与游戏 `[MODS]` 识别加载）；代理后 SteamCMD 自更新升至 `~140 KB/s`。
 - **清理完成**：已停止本机演示进程并删除 `testdata/local/iso-m1b` 与远端 `D:\realmdeck-iso-test`（`D:` 恢复 `63.55 GB` 可用），`sshd` 保持 `Running`。
-- **当前阶段与下一步**：**M1a 完成，M1b 功能与实机联调完成（待 3 天无人干预长跑验证正式结项）**；下一步可选 ① 挂真实测试服跑 3 天无人干预 + 可选 ServerKit 联调，或 ② 同步启动 M1.5 / M2（TShock 适配器）。
+- **当前阶段与下一步**：**M1a 完成，M1b 功能与实机联调完成（待 3 天无人干预长跑验证正式结项）**；已补齐 `ModInfo.xml` 缺失 `DisplayName` 前置告警、更新 [risk-register.md](risk-register.md) 并沉淀 [m1b-soak-checklist.md](../04-testing/m1b-soak-checklist.md)。新会话可直接先读本报告与 `m1b-soak-checklist.md`，按需推进 ① 3 天无人干预长跑 / 可选 ServerKit 联调，或 ② **M1.5 / M2（泰拉瑞亚 TShock 适配器）**。

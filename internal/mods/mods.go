@@ -295,9 +295,14 @@ func extractLimited(zf *zip.File, target string, maxBytes int64) (int64, error) 
 
 // ParseModInfo reads both 7dtd V2 (<xml><Name value="..."/></xml>) and V1 (<ModInfo><Name value="..."/></ModInfo>) metadata.
 func ParseModInfo(modDir string) (name, version string, hasModInfo bool) {
+	name, version, hasModInfo, _ = parseModInfoMeta(modDir)
+	return name, version, hasModInfo
+}
+
+func parseModInfoMeta(modDir string) (name, version string, hasModInfo, hasDisplayName bool) {
 	entries, err := os.ReadDir(modDir)
 	if err != nil {
-		return "", "", false
+		return "", "", false, false
 	}
 	var infoPath string
 	for _, e := range entries {
@@ -307,11 +312,11 @@ func ParseModInfo(modDir string) (name, version string, hasModInfo bool) {
 		}
 	}
 	if infoPath == "" {
-		return "", "", false
+		return "", "", false, false
 	}
 	data, err := os.ReadFile(infoPath)
 	if err != nil {
-		return "", "", false
+		return "", "", false, false
 	}
 	type valAttr struct {
 		Value string `xml:"value,attr"`
@@ -323,13 +328,14 @@ func ParseModInfo(modDir string) (name, version string, hasModInfo bool) {
 	}
 	var doc modInfoDoc
 	if err := xml.Unmarshal(bytesTrimBOM(data), &doc); err != nil {
-		return "", "", true
+		return "", "", true, false
 	}
+	display := strings.TrimSpace(doc.DisplayName.Value)
 	name = strings.TrimSpace(doc.Name.Value)
 	if name == "" {
-		name = strings.TrimSpace(doc.DisplayName.Value)
+		name = display
 	}
-	return name, strings.TrimSpace(doc.Version.Value), true
+	return name, strings.TrimSpace(doc.Version.Value), true, display != ""
 }
 
 func bytesTrimBOM(b []byte) []byte {
@@ -340,7 +346,7 @@ func bytesTrimBOM(b []byte) []byte {
 }
 
 func inspectModDir(modDir, folder string, enabled bool) ModStatus {
-	name, ver, hasInfo := ParseModInfo(modDir)
+	name, ver, hasInfo, hasDisplayName := parseModInfoMeta(modDir)
 	if name == "" {
 		name = folder
 	}
@@ -359,6 +365,9 @@ func inspectModDir(modDir, folder string, enabled bool) ModStatus {
 	if !hasInfo {
 		// Never delete directories without ModInfo.xml (e.g. config override folders like ULAutostop).
 		warnings = append(warnings, "missing ModInfo.xml (kept as config override)")
+	} else if !hasDisplayName {
+		// Real 7dtd 3.4 logs: "does not define a non-empty DisplayName, ignoring".
+		warnings = append(warnings, "ModInfo.xml missing DisplayName (7dtd 2.x/3.x will ignore this mod)")
 	}
 	if hasDLL {
 		warnings = append(warnings, "contains DLL: verify whitelist consistency and 'Initialized code in mod' log")

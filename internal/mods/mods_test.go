@@ -91,6 +91,15 @@ func TestInstallZipSecurityAndLifecycle(t *testing.T) {
 	if st.Name != "AlphaMod" || st.Version != "1.2.0" || !st.HasDLL || !st.HasModInfo || st.SHA256 == "" {
 		t.Fatalf("unexpected mod status: %+v", st)
 	}
+	hasDNWarn := false
+	for _, w := range st.Warnings {
+		if strings.Contains(w, "DisplayName") {
+			hasDNWarn = true
+		}
+	}
+	if !hasDNWarn {
+		t.Fatalf("expected missing DisplayName warning for 7dtd 3.x: %+v", st.Warnings)
+	}
 
 	// Folder without ModInfo.xml (e.g. ULAutostop config override) must be kept and warned, never deleted.
 	overrideDir := filepath.Join(instDir, "mods", "ULAutostop")
