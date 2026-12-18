@@ -99,14 +99,18 @@
   - 新增适配器：`adapters/tshock/{spec,config,rest,logwatch,items,runtime}.go` + `tshock_test.go`（`64.3%`）及多游戏联调测试 `internal/server/tshock_integration_test.go`；
   - 前端与入口：`cmd/realmdeck/main.go` 升级至 `0.5.0-m2` 并注册 `7dtd` + `tshock`；`web/src/{App.vue,components/InstanceOps.vue}` 动态拉取 `/api/adapters`、适配无 UDP 端口展示、`REST` 端口与 `group`/`mute`/`ban` 能力按钮。
 - **验证证据**：`pnpm build`（`vue-tsc --noEmit && vite build`）`598ms` 通过；`go vet ./...` 0 告警；`go test -cover ./...` 全绿（15 个测试包全通过）；Windows/Linux `-tags embed_ui` 交叉编译通过；详报见 [m2-tshock-acceptance-report.md](../04-testing/m2-tshock-acceptance-report.md)。
-- **量化前后对比（迭代 5 / M1b → 迭代 6 / M2）**：
+- **增量补齐（「我要开服」引导向导与自动下载安装器）**：
+  - 新增 `internal/installer`（HTTP 下载进度与 `.zip`/`.tar`/`.tar.gz`/本地目录安全解包复制，单测 `67.8%`）、`internal/db` `job` 进度/查询方法、`internal/server/server_wizard.go`（`/api/adapters/{id}/versions`、`/api/instances/{id}/install`、`/api/instances/{id}/settings`，`internal/server` `60.8%`）；
+  - 7dtd 与 TShock 适配器均在 `Spec.Setup` 声明版本选项与世界/服务器配置字段，实现 `ServerInstaller`（7dtd 自动拉取 SteamCMD 并安装 `294420` 或导入本机目录；TShock 自动匹配 GitHub Release `.zip`/内嵌 `.tar` 或导入本机目录）与 `SettingsConfigurator`（分别落盘至 `serverconfig.xml` 与 `tshock/config.json`）；
+  - 新增前端 `web/src/components/LaunchWizard.vue`（5 步引导：选游戏 → 选版本并下载/导入服务端 → 解锁世界与服务器设置 → 模组/插件 → 一键开服；无实例时自动进入向导），同步完善 `README.md` 启动指南。
+- **量化前后对比（迭代 5 / M1b → 迭代 6 / M2 含开服向导）**：
 
-| 指标 | 迭代 5（M1b） | 迭代 6（M2） | 变化 |
+| 指标 | 迭代 5（M1b） | 迭代 6（M2 + 向导） | 变化 |
 | :--- | :--- | :--- | :--- |
-| Go 文件 / 行数 / 字节 | `50` / `7,629` / `228,412` B | **`59` / `8,944` / `296,333` B** | `+9` / `+1,315` / `+67,921` B |
-| 全绿测试包数 | `14` | **`15`** | `+1`（`adapters/tshock 64.3%`） |
+| Go 文件 / 行数 / 字节 | `50` / `7,629` / `228,412` B | **`65` / `10,524` / `351,388` B** | `+15` / `+2,895` / `+122,976` B |
+| 全绿测试包数 | `14` | **`16`** | `+2`（`adapters/tshock` + `internal/installer`） |
 | `internal/` 生产代码依赖具体适配器 | `3` 个文件 | **`0` 个文件** | 编译期强制边界 |
-| 前端产物（gzip） | `41.07 kB` | **`41.29 kB`**（HTML 0.33 + CSS 1.96 + JS 39.00 kB） | `+0.22 kB` |
-| Win / Linux 单文件（含前端） | `19,687,424` / `19,540,279` B | **`19,848,704` / `19,705,532` B** | `+161 KB` / `+165 KB` |
+| 前端产物（gzip） | `41.07 kB` | **`46.47 kB`**（HTML 0.33 + CSS 2.11 + JS 44.03 kB） | `+5.40 kB` |
+| Win / Linux 单文件（含前端） | `19,687,424` / `19,540,279` B | **`20,094,976` / `19,971,672` B** | `+407 KB` / `+431 KB` |
 
 - **当前阶段与下一步**：并行等待 M1b 3 天无人干预长跑准出（见 [m1b-soak-checklist.md](../04-testing/m1b-soak-checklist.md)）；后续可按需 ① 用真实 TShock 5.x 服务端做隔离实机冒烟（验证 `TShock.Server` REST/插件加载/世界创建），② 启动 **M1.5**（七日杀移除物品/离线背包等）或 **M3**（Minecraft Java/基岩适配器，验证直接新增适配器不改 `internal/server/`）。

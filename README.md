@@ -30,14 +30,55 @@ RealmDeck 把这些经验固化为开箱即用的工具：**单个可执行程�
 | 适配器机制 | 声明式 YAML + Go 内建适配器接口 | 干净主机无需预装 Python/Bash/PowerShell，安全可控 |
 | 托盘入口 | 与后台服务进程分离（Windows 形态 A 可选独立进程） | 关托盘或浏览器不影响服务端运行 |
 
-## 路线图
+## 快速开始（怎么启动）
 
-- **M1a**：核心框架、单管理员登录与审计、七日杀适配器（SteamCMD 安装、多实例端口分配、Telnet 与 `saveworld`、快照回滚与 `badMagic` 体检、守护重启）及基础 UI（Win / Linux 可运行）。
-- **M1b**：指令模板、模组上传校验/禁用/清单导出、物品目录（XPath 合并、散图图标、中文搜索与刷取）、玩家管理（含可选 ServerKit 接入），完成 3 天无人干预验证。
-- **M1.5**：移除物品、离线玩家背包查看/修改、静音/警告、游戏内权限只读展示。
-- **M2**：泰拉瑞亚（TShock）适配器，验证“新增游戏不改核心”。
-- **M3**：Minecraft（Java 版、基岩版）适配器。
-- **M4**：完整安装包、服务注册自动化、自动更新与可选 Docker 控制面。
+RealmDeck 是**单可执行文件 + 内嵌 Web 控制台**（默认仅监听 `127.0.0.1:18080`，切勿直接映射至公网）。
+
+### 1. 构建单文件（或使用已构建产物 `bin/`）
+
+```bash
+# 构建内嵌前端资源（需要 Node 22 + pnpm）
+cd web && pnpm install --frozen-lockfile && pnpm build && cd ..
+
+# 编译当前平台单文件（需要 Go 1.26+）
+CGO_ENABLED=0 go build -tags embed_ui -o bin/realmdeck ./cmd/realmdeck
+```
+
+### 2. 初始化管理员并启动控制台
+
+**Windows (PowerShell)**：
+
+```powershell
+# 首次运行：初始化管理员账号（密码至少 8 位，通过标准输入传入）
+"YourStrongPass123" | .\bin\realmdeck-windows-amd64.exe --data-dir .\data init-admin --username admin
+
+# 启动 Web 控制面板
+.\bin\realmdeck-windows-amd64.exe --data-dir .\data serve --listen 127.0.0.1:18080
+```
+
+**Linux (Ubuntu 24.04 / Debian)**：
+
+```bash
+printf '%s\n' 'YourStrongPass123' | ./bin/realmdeck-linux-amd64 --data-dir ./data init-admin --username admin
+./bin/realmdeck-linux-amd64 --data-dir ./data serve --listen 127.0.0.1:18080
+```
+
+浏览器打开 `http://127.0.0.1:18080` 登录即可：
+1. 首次登录无实例时自动进入 **「我要开服」引导向导**（也可随时点击顶部 `+ 我要开服`）；
+2. **第 1 步 选择游戏**：七日杀（`7dtd`）或泰拉瑞亚（`tshock`）；
+3. **第 2 步 选择版本并获取服务端**：自动下载安装（7dtd 通过 SteamCMD、TShock 拉取 GitHub Release），或直接导入本机已有服务端目录；
+4. **第 3–5 步**：服务端就绪后解锁当前游戏的**世界设置 / 服务器设置**（回写 `serverconfig.xml` 或 `tshock/config.json`）与**模组/插件上传**，最后**一键开服**。
+
+## 路线图与当前状态
+
+| 阶段 | 内容 | 当前状态 |
+| :--- | :--- | :--- |
+| **M1a** | 核心骨架、单管理员登录与审计、七日杀 `.7rg` 校验修复/日志哨兵/短连接 Telnet、多实例端口、6h 快照回滚、守护重启、内嵌 UI | ✅ 已完成 |
+| **M1b** (`0.4.0-m1b`) | 指令模板、模组安全校验与启服前同步、XPath 物品目录、玩家管理与可选 ServerKit | ⏳ 开发与真实 7dtd 3.4 联调已完成；待 [3 天长跑准出清单](docs/04-testing/m1b-soak-checklist.md) 外部收口 |
+| **M2** (`0.5.0-m2`) | 核心层与适配器解耦、泰拉瑞亚 TShock 适配器、**「我要开服」分步引导向导与自动下载器** | ⏳ 代码、单测与 Mock 联调全绿（见 [M2 验收报告](docs/04-testing/m2-tshock-acceptance-report.md)）；待真实 TShock 5.x/6.x 实机冒烟 |
+| **M1.5** | 移除物品、离线玩家背包查看/修改、静音/警告、游戏内权限只读展示 | ⬜ 未开始 |
+| **M3** | Minecraft（Java 版、基岩版）适配器 | ⬜ 未开始 |
+| **M4** | 完整安装包、服务注册自动化、自动更新与可选 Docker 控制面 | ⬜ 未开始 |
 
 ## 文档导航（按项目管理阶段分类）
 
@@ -51,9 +92,7 @@ RealmDeck 把这些经验固化为开箱即用的工具：**单个可执行程�
 
 ## 状态
 
-- 已通过单元/模拟/实机冒烟验证，详见 [m1a-iter4-acceptance-report.md](docs/04-testing/m1a-iter4-acceptance-report.md)。
-
-**M1a 核心能力已完成**，即将进入隔离实机联调与 **M1b**（指令模板、模组、物品目录、玩家管理）。
+- 当前版本基线：**`0.5.0-m2`**（16 个 Go 测试包全绿，Windows / Linux 单二进制交叉构建通过），详报见 [status-report.md](docs/00-pm/status-report.md) 与 [m2-tshock-acceptance-report.md](docs/04-testing/m2-tshock-acceptance-report.md)。
 
 ## License
 
