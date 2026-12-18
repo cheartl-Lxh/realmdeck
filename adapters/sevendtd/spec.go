@@ -1,8 +1,13 @@
 package sevendtd
 
-import "github.com/cheartl-Lxh/realmdeck/internal/adapter"
+import (
+	"github.com/cheartl-Lxh/realmdeck/internal/adapter"
+	"github.com/cheartl-Lxh/realmdeck/internal/config"
+)
 
-type Adapter struct{}
+type Adapter struct {
+	TelnetPasswordFn func(inst *config.Instance, instDir string) string
+}
 
 func NewAdapter() *Adapter { return &Adapter{} }
 
@@ -35,6 +40,11 @@ func (a *Adapter) Spec() adapter.Spec {
 			DisabledDir:        "mods_disabled",
 			AllowedExtensions:  []string{".dll", ".xml", ".txt", ".csv", ".png", ".jpg", ".unity3d", ".json"},
 			ClientSyncRequired: true,
+			ModEventTypes: []string{
+				string(EventModAPIFailed),
+				string(EventDuplicateMod),
+				string(EventWhitelistBlock),
+			},
 		},
 		Commands: []adapter.Command{
 			{ID: "saveworld", Name: "保存世界", Template: "saveworld", Description: "强制将当前世界与玩家数据落盘"},

@@ -69,6 +69,11 @@ interface RuntimeStatus {
   last_snapshot_at?: string
 }
 
+interface AdapterSpec {
+  id: string
+  name: string
+}
+
 type TabKey = 'instances' | 'snapshots' | 'commands' | 'mods' | 'items' | 'players' | 'space'
 
 const user = ref<{ username: string; role: string } | null>(null)
@@ -80,6 +85,7 @@ const errMsg = ref('')
 const loginUser = ref('admin')
 const loginPass = ref('')
 
+const adapters = ref<AdapterSpec[]>([])
 const instances = ref<InstanceSummary[]>([])
 const selectedId = ref('')
 const runtimeInfo = ref<RuntimeStatus | null>(null)
@@ -110,12 +116,31 @@ const tabItems: { key: TabKey; label: string }[] = [
 
 function fmtPorts(raw: string): string {
   try {
-    const p = JSON.parse(raw) as { game_tcp?: number; game_udp_start?: number; game_udp_end?: number; telnet_tcp?: number }
-    const parts = [`TCP ${p.game_tcp ?? '-'}`, `UDP ${p.game_udp_start ?? '-'}-${p.game_udp_end ?? '-'}`]
+    const p = JSON.parse(raw) as {
+      game_tcp?: number
+      game_udp_start?: number
+      game_udp_end?: number
+      telnet_tcp?: number
+      web_dashboard_tcp?: number
+    }
+    const parts: string[] = []
+    if (p.game_tcp) parts.push(`TCP ${p.game_tcp}`)
+    if (p.game_udp_start) parts.push(`UDP ${p.game_udp_start}-${p.game_udp_end ?? p.game_udp_start}`)
     if (p.telnet_tcp) parts.push(`Telnet ${p.telnet_tcp}`)
-    return parts.join(' · ')
+    if (p.web_dashboard_tcp) parts.push(`REST ${p.web_dashboard_tcp}`)
+    return parts.join(' · ') || '-'
   } catch {
     return raw
+  }
+}
+
+function onNewGameChange() {
+  if (newInst.value.game === '7dtd') {
+    newInst.value.game_world = 'Redeker City'
+    newInst.value.game_name = 'MyRWG01'
+  } else {
+    newInst.value.game_world = ''
+    newInst.value.game_name = 'MyWorld'
   }
 }
 
@@ -128,15 +153,17 @@ function fmtBytes(n: number): string {
 
 async function loadAll() {
   errMsg.value = ''
-  const [st, sp, list, au, ev] = await Promise.all([
+  const [st, sp, ads, list, au, ev] = await Promise.all([
     api<{ same_volume: boolean }>('/api/status'),
     api<SpaceReport>('/api/space'),
+    api<AdapterSpec[]>('/api/adapters'),
     api<InstanceSummary[]>('/api/instances'),
     api<AuditEntry[]>('/api/audit'),
     api<EventEntry[]>('/api/events'),
   ])
   sameVolume.value = st.same_volume
   space.value = sp
+  adapters.value = ads || []
   instances.value = list
   audits.value = au || []
   events.value = ev || []
@@ -331,7 +358,7 @@ onMounted(async () => {
       <header class="topbar">
         <div class="brand">
           <h1>RealmDeck</h1>
-          <span class="muted">跨平台多游戏开服器 · M1b</span>
+          <span class="muted">跨平台多游戏开服器 · M2</span>
         </div>
         <div class="row">
           <span class="muted">{{ user.username }}（{{ user.role }}）</span>
@@ -493,14 +520,17 @@ onMounted(async () => {
           </div>
           <div class="field">
             <label for="new-game">游戏适配器</label>
-            <select id="new-game" v-model="newInst.game" name="game"><option value="7dtd">七日杀 (7dtd)</option></select>
+            <select id="new-game" v-model="newInst.game" name="game" @change="onNewGameChange">
+              <option v-if="adapters.length === 0" value="7dtd">七日杀 (7dtd)</option>
+              <option v-for="a in adapters" :key="a.id" :value="a.id">{{ a.name }}</option>
+            </select>
           </div>
-          <div class="field">
+          <div v-if="newInst.game === '7dtd'" class="field">
             <label for="new-world">GameWorld</label>
             <input id="new-world" v-model="newInst.game_world" name="game_world" />
           </div>
           <div class="field">
-            <label for="new-save">GameName</label>
+            <label for="new-save">{{ newInst.game === '7dtd' ? 'GameName' : '世界名（.wld 可省略）' }}</label>
             <input id="new-save" v-model="newInst.game_name" name="game_name" />
           </div>
           <div class="row">

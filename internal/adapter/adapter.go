@@ -1,5 +1,12 @@
 package adapter
 
+import (
+	"context"
+	"time"
+
+	"github.com/cheartl-Lxh/realmdeck/internal/config"
+)
+
 // Spec defines the declarative contract each game adapter must expose.
 // Core layers depend only on these structs and interfaces, never on game specifics.
 type Spec struct {
@@ -47,6 +54,7 @@ type ModsSpec struct {
 	DisabledDir        string   `yaml:"disabled_dir" json:"disabled_dir"`
 	AllowedExtensions  []string `yaml:"allowed_extensions" json:"allowed_extensions"`
 	ClientSyncRequired bool     `yaml:"client_sync_required" json:"client_sync_required"`
+	ModEventTypes      []string `yaml:"mod_event_types,omitempty" json:"mod_event_types,omitempty"`
 }
 
 type Command struct {
@@ -77,4 +85,106 @@ type WriteSafetySpec struct {
 // Adapter is implemented by each built-in game integration.
 type Adapter interface {
 	Spec() Spec
+}
+
+// InstanceDirs passes RealmDeck-managed instance directories to adapter runtime hooks.
+type InstanceDirs struct {
+	InstDir       string
+	SaveRoot      string
+	EarlyDir      string
+	QuarantineDir string
+}
+
+// RuntimeEvent is a game-agnostic event emitted by pre-start checks or log monitors.
+type RuntimeEvent struct {
+	EventType string
+	Message   string
+	Result    string
+	GameReady bool
+}
+
+// OnlinePlayer represents an active player returned by any adapter (client IPs excluded).
+type OnlinePlayer struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Pos        string `json:"pos,omitempty"`
+	Health     int    `json:"health,omitempty"`
+	Deaths     int    `json:"deaths,omitempty"`
+	Zombies    int    `json:"zombies,omitempty"`
+	Level      int    `json:"level,omitempty"`
+	PlatformID string `json:"platform_id,omitempty"`
+	Ping       int    `json:"ping,omitempty"`
+	Group      string `json:"group,omitempty"`
+	LoggedIn   bool   `json:"logged_in,omitempty"`
+}
+
+// ItemEntry is a normalized catalog row stored in SQLite for search and item giving.
+type ItemEntry struct {
+	ItemID      string
+	DisplayName string
+	IconPath    string
+	ModSource   string
+}
+
+// PlayerActionRequest holds validated fields for player moderation/item actions.
+type PlayerActionRequest struct {
+	Action  string
+	Player  string
+	Reason  string
+	Amount  string
+	Unit    string
+	Target  string
+	Item    string
+	Count   string
+	Message string
+}
+
+// InventoryStatus describes optional inventory inspection support (e.g., 7dtd ServerKit).
+type InventoryStatus struct {
+	ServerKitInstalled bool   `json:"serverkit_installed"`
+	HarmonyInstalled   bool   `json:"harmony_installed"`
+	ServerKitURL       string `json:"serverkit_url,omitempty"`
+	InventoryAvailable bool   `json:"inventory_available"`
+	Note               string `json:"note"`
+}
+
+// CommandResolver locates the dedicated server executable and startup arguments.
+type CommandResolver interface {
+	ResolveCommand(inst *config.Instance, instDir string) (bin string, args []string, workDir string, err error)
+}
+
+// PreStartPreparer updates game configs, syncs mods/plugins, and validates saves before launch.
+type PreStartPreparer interface {
+	PreStart(inst *config.Instance, dirs InstanceDirs, now time.Time) ([]RuntimeEvent, error)
+}
+
+// ConsoleController executes runtime commands, flushes world saves, and triggers graceful stops.
+type ConsoleController interface {
+	ExecCommand(ctx context.Context, inst *config.Instance, instDir, command string) (string, error)
+	SaveWorld(ctx context.Context, inst *config.Instance, instDir string) error
+	GracefulStop(ctx context.Context, inst *config.Instance, instDir string) error
+}
+
+// LogMonitor returns an incremental log polling function scoped to one running instance.
+type LogMonitor interface {
+	NewLogPoller(inst *config.Instance, dirs InstanceDirs) func(now time.Time) []RuntimeEvent
+}
+
+// PlayerController provides online player queries and adapter-specific moderation templates.
+type PlayerController interface {
+	OnlineCount(ctx context.Context, inst *config.Instance, instDir string) (int, error)
+	ListOnlinePlayers(ctx context.Context, inst *config.Instance, instDir string) ([]OnlinePlayer, error)
+	BuildPlayerAction(req PlayerActionRequest) (Command, map[string]string, error)
+}
+
+// ItemCatalogProvider builds searchable item catalogs and serves optional loose icon files.
+type ItemCatalogProvider interface {
+	BuildItemCatalog(instDir string) ([]ItemEntry, error)
+	ResolveIconFile(instDir, filename string) (string, error)
+}
+
+// InventoryProvider exposes optional player inventory inspection.
+type InventoryProvider interface {
+	InventoryStatus(inst *config.Instance, instDir string) InventoryStatus
+	FetchInventory(ctx context.Context, inst *config.Instance, instDir, playerID string) (any, error)
 }

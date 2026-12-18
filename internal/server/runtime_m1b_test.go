@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/cheartl-Lxh/realmdeck/adapters/sevendtd"
 	"github.com/cheartl-Lxh/realmdeck/internal/config"
 	"github.com/cheartl-Lxh/realmdeck/internal/db"
 )
@@ -156,7 +157,7 @@ func TestRuntimeLoopRunnerLogwatchTelnetAndScheduledSnapshot(t *testing.T) {
 	var clockMu sync.Mutex
 	fakeNow := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 
-	srv := New(dataDir, "127.0.0.1:18080", "0.4.0-m1b", st)
+	srv := New(dataDir, "127.0.0.1:18080", "0.4.0-m1b", st, sevendtd.NewAdapter())
 	srv.Probe = func(int) bool { return true }
 	srv.MinFreeBytes = 1024
 	srv.LogPollInterval = 40 * time.Millisecond
@@ -303,7 +304,7 @@ func TestM1bCommandsModsItemsAndPlayersAPIs(t *testing.T) {
 	}))
 	defer skSrv.Close()
 
-	srv := New(dataDir, "127.0.0.1:18080", "0.4.0-m1b", st)
+	srv := New(dataDir, "127.0.0.1:18080", "0.4.0-m1b", st, sevendtd.NewAdapter())
 	srv.Probe = func(int) bool { return true }
 	_, do := loginTestServer(t, dataDir, srv)
 

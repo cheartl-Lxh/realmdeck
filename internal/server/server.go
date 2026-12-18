@@ -5,13 +5,13 @@ import (
 	"io/fs"
 	"net/http"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/cheartl-Lxh/realmdeck/adapters/sevendtd"
 	"github.com/cheartl-Lxh/realmdeck/internal/adapter"
 	"github.com/cheartl-Lxh/realmdeck/internal/auth"
 	"github.com/cheartl-Lxh/realmdeck/internal/backup"
@@ -39,22 +39,24 @@ type Server struct {
 	Clock                             func() time.Time
 	MemUsageFn                        func(pid int) (int, error)
 	ResolveCommand                    func(inst *config.Instance, instDir string) (string, []string, string, error)
-	TelnetPasswordFn                  func(inst *config.Instance, instDir string) string
 	rtMu                              sync.Mutex
 	runtimes                          map[string]*instanceRuntime
 }
 
-func New(dataDir, bindAddr, version string, store *db.Store) *Server {
-	s7 := sevendtd.NewAdapter()
+func New(dataDir, bindAddr, version string, store *db.Store, adapters ...adapter.Adapter) *Server {
+	reg := make(map[string]adapter.Adapter, len(adapters))
+	for _, a := range adapters {
+		if a != nil {
+			reg[a.Spec().ID] = a
+		}
+	}
 	return &Server{
 		DataDir:  dataDir,
 		BindAddr: bindAddr,
 		Version:  version,
 		Store:    store,
 		Auth:     auth.NewManager(24 * time.Hour),
-		Adapters: map[string]adapter.Adapter{
-			s7.Spec().ID: s7,
-		},
+		Adapters: reg,
 	}
 }
 
@@ -182,6 +184,7 @@ func (s *Server) handleAdapters(w http.ResponseWriter, _ *http.Request, _ auth.S
 	for _, a := range s.Adapters {
 		out = append(out, a.Spec())
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	writeJSON(w, http.StatusOK, out)
 }
 

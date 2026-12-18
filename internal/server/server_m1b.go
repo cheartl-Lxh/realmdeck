@@ -7,16 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
-	"github.com/cheartl-Lxh/realmdeck/adapters/sevendtd"
 	"github.com/cheartl-Lxh/realmdeck/internal/adapter"
 	"github.com/cheartl-Lxh/realmdeck/internal/auth"
 	"github.com/cheartl-Lxh/realmdeck/internal/commands"
 	"github.com/cheartl-Lxh/realmdeck/internal/config"
 	"github.com/cheartl-Lxh/realmdeck/internal/db"
 	"github.com/cheartl-Lxh/realmdeck/internal/mods"
-	"github.com/cheartl-Lxh/realmdeck/internal/players"
 )
 
 type commandView struct {
@@ -99,12 +96,12 @@ func (s *Server) handleExecCommand(w http.ResponseWriter, r *http.Request, sess 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	tc := s.telnetClient(inst, instDir)
-	if tc == nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "telnet disabled for instance"})
+	cc, ok := ad.(adapter.ConsoleController)
+	if !ok {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "console commands not supported by adapter"})
 		return
 	}
-	resp, err := tc.Exec(r.Context(), rendered)
+	resp, err := cc.ExecCommand(r.Context(), inst, instDir, rendered)
 	result := "ok"
 	if err != nil {
 		result = "error: " + err.Error()
@@ -137,7 +134,7 @@ func (s *Server) syncModsToConfig(yamlPath string, inst *config.Instance, instDi
 
 func (s *Server) handleListMods(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 	id := r.PathValue("id")
-	inst, _, _, instDir, ok := s.loadInstanceAndAdapter(w, id)
+	inst, ad, _, instDir, ok := s.loadInstanceAndAdapter(w, id)
 	if !ok {
 		return
 	}
@@ -146,11 +143,14 @@ func (s *Server) handleListMods(w http.ResponseWriter, r *http.Request, _ auth.S
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	allowed := map[string]bool{}
+	for _, t := range ad.Spec().Mods.ModEventTypes {
+		allowed[t] = true
+	}
 	allEvents, _ := s.Store.ListEvents(id, 50)
 	modEvents := []db.EventEntry{}
 	for _, ev := range allEvents {
-		switch sevendtd.LogEventKind(ev.EventType) {
-		case sevendtd.EventModAPIFailed, sevendtd.EventDuplicateMod, sevendtd.EventWhitelistBlock:
+		if allowed[ev.EventType] {
 			modEvents = append(modEvents, ev)
 		}
 	}
@@ -282,15 +282,16 @@ func (s *Server) handleModManifest(w http.ResponseWriter, r *http.Request, _ aut
 
 func (s *Server) handleRefreshItems(w http.ResponseWriter, r *http.Request, sess auth.Session) {
 	id := r.PathValue("id")
-	inst, _, _, instDir, ok := s.loadInstanceAndAdapter(w, id)
+	_, ad, _, instDir, ok := s.loadInstanceAndAdapter(w, id)
 	if !ok {
 		return
 	}
-	if inst.Game != "7dtd" {
+	ic, ok := ad.(adapter.ItemCatalogProvider)
+	if !ok {
 		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "item catalog not supported for this adapter"})
 		return
 	}
-	catalog, err := sevendtd.BuildItemCatalog(filepath.Join(instDir, "server"), filepath.Join(instDir, "mods"))
+	catalog, err := ic.BuildItemCatalog(instDir)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -332,12 +333,17 @@ func (s *Server) handleSearchItems(w http.ResponseWriter, r *http.Request, _ aut
 
 func (s *Server) handleItemIcon(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 	id := r.PathValue("id")
-	_, _, _, instDir, ok := s.loadInstanceAndAdapter(w, id)
+	_, ad, _, instDir, ok := s.loadInstanceAndAdapter(w, id)
 	if !ok {
 		return
 	}
+	ic, ok := ad.(adapter.ItemCatalogProvider)
+	if !ok {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "item icons not supported for this adapter"})
+		return
+	}
 	filename := r.PathValue("filename")
-	p, err := sevendtd.ResolveIconFile(filepath.Join(instDir, "server"), filepath.Join(instDir, "mods"), filename)
+	p, err := ic.ResolveIconFile(instDir, filename)
 	if err != nil {
 		status := http.StatusNotFound
 		if !os.IsNotExist(err) {
@@ -355,26 +361,32 @@ func (s *Server) handleListPlayers(w http.ResponseWriter, r *http.Request, _ aut
 	if !ok {
 		return
 	}
-	det := players.DetectServerKit(instDir, inst.ServerKitURL)
-	online := []sevendtd.OnlinePlayer{}
+	det := adapter.InventoryStatus{Note: "当前游戏适配器不支持背包读取"}
+	if invp, ok := ad.(adapter.InventoryProvider); ok {
+		det = invp.InventoryStatus(inst, instDir)
+	}
+	online := []adapter.OnlinePlayer{}
 	onlineErr := ""
-	if tc := s.telnetClient(inst, instDir); tc != nil {
-		if out, err := tc.Exec(r.Context(), "lpi"); err != nil {
+	if pc, ok := ad.(adapter.PlayerController); ok {
+		if list, err := pc.ListOnlinePlayers(r.Context(), inst, instDir); err != nil {
 			onlineErr = err.Error()
-		} else if list, err := sevendtd.ParseOnlinePlayers(out); err != nil {
-			onlineErr = err.Error()
-		} else {
+		} else if list != nil {
 			online = list
 		}
 	} else {
-		onlineErr = "telnet disabled"
+		onlineErr = "online player list unsupported"
 	}
-	caps := ad.Spec().Players
+	specPlayers := ad.Spec().Players
+	actions := make(map[string]bool, len(specPlayers.Actions)+1)
+	for k, v := range specPlayers.Actions {
+		actions[k] = v
+	}
 	if det.InventoryAvailable {
-		caps.Actions["view_inventory"] = true
+		actions["view_inventory"] = true
 	}
+	specPlayers.Actions = actions
 	writeJSON(w, http.StatusOK, map[string]any{
-		"capabilities":         caps,
+		"capabilities":         specPlayers,
 		"serverkit":            det,
 		"online":               online,
 		"online_error":         onlineErr,
@@ -413,66 +425,37 @@ func (s *Server) handlePlayerAction(w http.ResponseWriter, r *http.Request, sess
 		return
 	}
 
-	var tpl adapter.Command
-	params := map[string]string{}
-	switch req.Action {
-	case "kick":
-		tpl = adapter.Command{ID: "kick", Template: `kick {{player}} "{{reason}}"`}
-		reason := strings.TrimSpace(req.Reason)
-		if reason == "" {
-			reason = "kicked by admin"
-		}
-		params = map[string]string{"player": req.Player, "reason": reason}
-	case "ban":
-		tpl = adapter.Command{ID: "ban", Template: `ban add {{player}} {{amount}} {{unit}} "{{reason}}"`}
-		amount := strings.TrimSpace(req.Amount)
-		if amount == "" {
-			amount = "1"
-		}
-		unit := strings.TrimSpace(req.Unit)
-		if unit == "" {
-			unit = "days"
-		}
-		reason := strings.TrimSpace(req.Reason)
-		if reason == "" {
-			reason = "banned by admin"
-		}
-		params = map[string]string{"player": req.Player, "amount": amount, "unit": unit, "reason": reason}
-	case "unban":
-		tpl = adapter.Command{ID: "unban", Template: `ban remove {{player}}`}
-		params = map[string]string{"player": req.Player}
-	case "whitelist":
-		tpl = adapter.Command{ID: "whitelist", Template: `whitelist add {{player}}`}
-		params = map[string]string{"player": req.Player}
-	case "teleport":
-		tpl = adapter.Command{ID: "teleport", Template: `teleportplayer {{player}} {{target}}`}
-		params = map[string]string{"player": req.Player, "target": req.Target}
-	case "give_item":
-		tpl = adapter.Command{ID: "give", Template: `give {{player}} {{item}} {{count}}`}
-		count := strings.TrimSpace(req.Count)
-		if count == "" {
-			count = "1"
-		}
-		params = map[string]string{"player": req.Player, "item": req.Item, "count": count}
-	case "broadcast":
-		tpl = adapter.Command{ID: "say", Template: `say "{{message}}"`}
-		params = map[string]string{"message": req.Message}
-	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported player action"})
+	pc, ok := ad.(adapter.PlayerController)
+	if !ok {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "player actions not supported by adapter"})
 		return
 	}
-
+	tpl, params, err := pc.BuildPlayerAction(adapter.PlayerActionRequest{
+		Action:  req.Action,
+		Player:  req.Player,
+		Reason:  req.Reason,
+		Amount:  req.Amount,
+		Unit:    req.Unit,
+		Target:  req.Target,
+		Item:    req.Item,
+		Count:   req.Count,
+		Message: req.Message,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	rendered, err := commands.Render(tpl, params)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	tc := s.telnetClient(inst, instDir)
-	if tc == nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "telnet disabled"})
+	cc, ok := ad.(adapter.ConsoleController)
+	if !ok {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "console controller not supported by adapter"})
 		return
 	}
-	out, err := tc.Exec(r.Context(), rendered)
+	out, err := cc.ExecCommand(r.Context(), inst, instDir, rendered)
 	result := "ok"
 	if err != nil {
 		result = "error: " + err.Error()
@@ -491,11 +474,18 @@ func (s *Server) handlePlayerAction(w http.ResponseWriter, r *http.Request, sess
 func (s *Server) handlePlayerInventory(w http.ResponseWriter, r *http.Request, sess auth.Session) {
 	id := r.PathValue("id")
 	playerID := r.PathValue("playerId")
-	inst, _, _, instDir, ok := s.loadInstanceAndAdapter(w, id)
+	inst, ad, _, instDir, ok := s.loadInstanceAndAdapter(w, id)
 	if !ok {
 		return
 	}
-	det := players.DetectServerKit(instDir, inst.ServerKitURL)
+	invp, ok := ad.(adapter.InventoryProvider)
+	if !ok {
+		writeJSON(w, http.StatusNotImplemented, map[string]any{
+			"error": "inventory view not supported by this adapter",
+		})
+		return
+	}
+	det := invp.InventoryStatus(inst, instDir)
 	if !det.InventoryAvailable {
 		writeJSON(w, http.StatusNotImplemented, map[string]any{
 			"error":     det.Note,
@@ -503,7 +493,7 @@ func (s *Server) handlePlayerInventory(w http.ResponseWriter, r *http.Request, s
 		})
 		return
 	}
-	inv, err := players.FetchInventory(r.Context(), inst.ServerKitURL, playerID)
+	inv, err := invp.FetchInventory(r.Context(), inst, instDir, playerID)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return

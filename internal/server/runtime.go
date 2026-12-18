@@ -3,24 +3,19 @@ package server
 import (
 	"context"
 	"fmt"
-	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/cheartl-Lxh/realmdeck/adapters/sevendtd"
+	"github.com/cheartl-Lxh/realmdeck/internal/adapter"
 	"github.com/cheartl-Lxh/realmdeck/internal/auth"
 	"github.com/cheartl-Lxh/realmdeck/internal/backup"
 	"github.com/cheartl-Lxh/realmdeck/internal/config"
 	"github.com/cheartl-Lxh/realmdeck/internal/db"
 	"github.com/cheartl-Lxh/realmdeck/internal/guard"
-	"github.com/cheartl-Lxh/realmdeck/internal/mods"
 	"github.com/cheartl-Lxh/realmdeck/internal/runner"
 	"github.com/cheartl-Lxh/realmdeck/internal/space"
 )
@@ -29,8 +24,6 @@ const (
 	maxCrashRestarts = 3
 	crashLoopWindow  = 2 * time.Minute
 )
-
-var reTelnetPassword = regexp.MustCompile(`(?m)^[^<]*<property\s+name="TelnetPassword"\s+value="([^"]*)"\s*/>`)
 
 type instanceRuntime struct {
 	mu                   sync.Mutex
@@ -109,71 +102,6 @@ func (s *Server) getRuntime(id string) *instanceRuntime {
 	return rt
 }
 
-func (s *Server) telnetClient(inst *config.Instance, instDir string) *sevendtd.TelnetClient {
-	if inst.Ports.TelnetTCP <= 0 {
-		return nil
-	}
-	pw := ""
-	if s.TelnetPasswordFn != nil {
-		pw = s.TelnetPasswordFn(inst, instDir)
-	} else {
-		pw = readTelnetPassword(filepath.Join(instDir, "server", "serverconfig.xml"))
-	}
-	return &sevendtd.TelnetClient{
-		Addr:     fmt.Sprintf("127.0.0.1:%d", inst.Ports.TelnetTCP),
-		Password: pw,
-		Timeout:  5 * time.Second,
-	}
-}
-
-func readTelnetPassword(xmlPath string) string {
-	b, err := os.ReadFile(xmlPath)
-	if err != nil {
-		return ""
-	}
-	m := reTelnetPassword.FindStringSubmatch(string(b))
-	if len(m) != 2 {
-		return ""
-	}
-	return m[1]
-}
-
-func defaultResolveCommand(inst *config.Instance, instDir string) (string, []string, string, error) {
-	srvDir := filepath.Join(instDir, "server")
-	cfgPath := filepath.Join(srvDir, "serverconfig.xml")
-	logPath := filepath.Join(srvDir, "output_log_dedi.txt")
-	if runtime.GOOS == "windows" {
-		bin := filepath.Join(srvDir, "7DaysToDieServer.exe")
-		if _, err := os.Stat(bin); err != nil {
-			return "", nil, "", fmt.Errorf("server executable not found at %s", bin)
-		}
-		return bin, []string{"-logfile", logPath, "-quit", "-batchmode", "-nographics", "-configfile=" + cfgPath, "-dedicated"}, srvDir, nil
-	}
-	bin := filepath.Join(srvDir, "7DaysToDieServer.x86_64")
-	if _, err := os.Stat(bin); err == nil {
-		return bin, []string{"-logfile", logPath, "-quit", "-batchmode", "-nographics", "-configfile=" + cfgPath, "-dedicated"}, srvDir, nil
-	}
-	sh := filepath.Join(srvDir, "startserver.sh")
-	if _, err := os.Stat(sh); err == nil {
-		return sh, []string{"-configfile=" + cfgPath}, srvDir, nil
-	}
-	return "", nil, "", fmt.Errorf("server executable not found in %s", srvDir)
-}
-
-func findLogPath(instDir string) string {
-	candidates := []string{
-		filepath.Join(instDir, "server", "output_log_dedi.txt"),
-		filepath.Join(instDir, "server", "7DaysToDieServer_Data", "output_log_dedi.txt"),
-		filepath.Join(instDir, "logs", "output_log_dedi.txt"),
-	}
-	for _, c := range candidates {
-		if _, err := os.Stat(c); err == nil {
-			return c
-		}
-	}
-	return candidates[0]
-}
-
 func (s *Server) earlyDir(id string) string {
 	return filepath.Join(s.DataDir, "early", id)
 }
@@ -182,12 +110,32 @@ func (s *Server) quarantineDir(id string) string {
 	return filepath.Join(s.DataDir, "quarantine", id)
 }
 
-func (s *Server) saveWorldViaTelnet(ctx context.Context, inst *config.Instance, instDir string) error {
-	tc := s.telnetClient(inst, instDir)
-	if tc == nil {
-		return fmt.Errorf("telnet disabled")
+func (s *Server) instanceDirs(id, instDir, saveRoot string) adapter.InstanceDirs {
+	return adapter.InstanceDirs{
+		InstDir:       instDir,
+		SaveRoot:      saveRoot,
+		EarlyDir:      s.earlyDir(id),
+		QuarantineDir: s.quarantineDir(id),
 	}
-	if _, err := tc.Exec(ctx, "saveworld"); err != nil {
+}
+
+func (s *Server) recordRuntimeEvents(id string, events []adapter.RuntimeEvent) {
+	for _, ev := range events {
+		_ = s.Store.AppendEvent(db.EventEntry{
+			InstanceID: id,
+			EventType:  ev.EventType,
+			Message:    ev.Message,
+			Result:     ev.Result,
+		})
+	}
+}
+
+func (s *Server) saveWorld(ctx context.Context, ad adapter.Adapter, inst *config.Instance, instDir string) error {
+	cc, ok := ad.(adapter.ConsoleController)
+	if !ok {
+		return fmt.Errorf("console controller unavailable for adapter %s", inst.Game)
+	}
+	if err := cc.SaveWorld(ctx, inst, instDir); err != nil {
 		return err
 	}
 	select {
@@ -198,56 +146,14 @@ func (s *Server) saveWorldViaTelnet(ctx context.Context, inst *config.Instance, 
 	return nil
 }
 
-func (s *Server) preStartCheck(id string, inst *config.Instance, instDir, saveRoot string) error {
-	xmlPath := filepath.Join(instDir, "server", "serverconfig.xml")
-	if _, err := os.Stat(xmlPath); err == nil {
-		if err := sevendtd.ApplyServerConfig(xmlPath, inst, saveRoot); err != nil {
-			return err
-		}
-	}
-	if inst.Game != "7dtd" {
+func (s *Server) preStartCheck(id string, ad adapter.Adapter, inst *config.Instance, instDir, saveRoot string) error {
+	prep, ok := ad.(adapter.PreStartPreparer)
+	if !ok {
 		return nil
 	}
-	// Align RealmDeck's managed mods/ & mods_disabled/ with 7dtd's <serverDir>/Mods/.
-	if synced, removed, err := mods.SyncToServerDir(instDir, filepath.Join(instDir, "server", "Mods")); err != nil {
-		return fmt.Errorf("sync mods to server dir: %w", err)
-	} else if synced > 0 || removed > 0 {
-		_ = s.Store.AppendEvent(db.EventEntry{
-			InstanceID: id, EventType: "mods_synced",
-			Message: fmt.Sprintf("synced=%d removed=%d", synced, removed), Result: "ok",
-		})
-	}
-	earlyDir := s.earlyDir(id)
-	qDir := s.quarantineDir(id)
-	regionDirs := findRegionDirs(saveRoot)
-	for _, rd := range regionDirs {
-		if moved, err := sevendtd.QuarantineErrorBackups(rd, qDir); err == nil && moved > 0 {
-			_ = s.Store.AppendEvent(db.EventEntry{
-				InstanceID: id, EventType: "error_backup_quarantined",
-				Message: fmt.Sprintf("quarantined %d error_backup_* files from %s", moved, rd),
-			})
-		}
-		reports, err := sevendtd.InspectRegionDir(rd)
-		if err != nil {
-			return fmt.Errorf("inspect region dir %s: %w", rd, err)
-		}
-		for _, rep := range reports {
-			if rep.Healthy() {
-				continue
-			}
-			// Never auto-delete .7rg: restore from early snapshot or L1 header repair only.
-			res, err := sevendtd.RepairRegion(rep.Path, earlyDir, qDir, s.now())
-			if err != nil {
-				return fmt.Errorf("repair region %s: %w", rep.Name, err)
-			}
-			_ = s.Store.AppendEvent(db.EventEntry{
-				InstanceID: id, EventType: "region_repaired",
-				Message: fmt.Sprintf("%s action=%s backup=%s", rep.Name, res.Action, filepath.Base(res.BackupPath)),
-				Result:  "ok",
-			})
-		}
-	}
-	return nil
+	events, err := prep.PreStart(inst, s.instanceDirs(id, instDir, saveRoot), s.now())
+	s.recordRuntimeEvents(id, events)
+	return err
 }
 
 func (s *Server) startInstance(ctx context.Context, id string, fromCrash bool) (int, error) {
@@ -273,11 +179,21 @@ func (s *Server) startInstance(ctx context.Context, id string, fromCrash bool) (
 	rt.lastGuardNote = ""
 	rt.mu.Unlock()
 
-	resolve := s.ResolveCommand
-	if resolve == nil {
-		resolve = defaultResolveCommand
+	ad := s.Adapters[inst.Game]
+	var bin, workDir string
+	var args []string
+	switch {
+	case s.ResolveCommand != nil:
+		bin, args, workDir, err = s.ResolveCommand(inst, instDir)
+	case ad != nil:
+		if cr, ok := ad.(adapter.CommandResolver); ok {
+			bin, args, workDir, err = cr.ResolveCommand(inst, instDir)
+		} else {
+			err = fmt.Errorf("adapter %s does not implement command resolution", inst.Game)
+		}
+	default:
+		err = fmt.Errorf("unsupported game adapter %q", inst.Game)
 	}
-	bin, args, workDir, err := resolve(inst, instDir)
 	if err != nil {
 		rt.mu.Lock()
 		rt.starting = false
@@ -286,7 +202,7 @@ func (s *Server) startInstance(ctx context.Context, id string, fromCrash bool) (
 	}
 
 	stopTimeout := 60 * time.Second
-	if ad, ok := s.Adapters[inst.Game]; ok && ad.Spec().Lifecycle.GracefulTimeoutS > 0 {
+	if ad != nil && ad.Spec().Lifecycle.GracefulTimeoutS > 0 {
 		stopTimeout = time.Duration(ad.Spec().Lifecycle.GracefulTimeoutS) * time.Second
 	}
 	if s.StopTimeout > 0 {
@@ -295,13 +211,12 @@ func (s *Server) startInstance(ctx context.Context, id string, fromCrash bool) (
 
 	mgr := runner.New(s.DataDir, s.minFree(), stopTimeout, runner.Hooks{
 		PreStart: func(_ context.Context) error {
-			return s.preStartCheck(id, inst, instDir, saveRoot)
+			return s.preStartCheck(id, ad, inst, instDir, saveRoot)
 		},
 		GracefulStop: func(gctx context.Context) error {
-			_ = s.saveWorldViaTelnet(gctx, inst, instDir)
-			if tc := s.telnetClient(inst, instDir); tc != nil {
-				_, err := tc.Exec(gctx, "shutdown")
-				return err
+			_ = s.saveWorld(gctx, ad, inst, instDir)
+			if cc, ok := ad.(adapter.ConsoleController); ok {
+				return cc.GracefulStop(gctx, inst, instDir)
 			}
 			return nil
 		},
@@ -335,7 +250,7 @@ func (s *Server) startInstance(ctx context.Context, id string, fromCrash bool) (
 	_ = s.Store.AppendEvent(db.EventEntry{
 		InstanceID: id, EventType: evType, Message: fmt.Sprintf("pid=%d", pid), Result: "ok",
 	})
-	go s.monitorInstance(monCtx, id, instDir, saveRoot)
+	go s.monitorInstance(monCtx, id, ad, inst, instDir, saveRoot)
 	return pid, nil
 }
 
@@ -425,49 +340,38 @@ func runTicker(ctx context.Context, interval time.Duration, fn func()) {
 	}
 }
 
-func (s *Server) monitorInstance(ctx context.Context, id, instDir, saveRoot string) {
-	logPath := findLogPath(instDir)
-	watcher := sevendtd.NewLogWatcher(logPath, 60*time.Second)
-
-	// Run logwatch, guard, and scheduled snapshots on separate loops so a slow Telnet call
-	// cannot delay early-warning .7rg snapshots or starve scheduled 6h backups.
+func (s *Server) monitorInstance(ctx context.Context, id string, ad adapter.Adapter, inst *config.Instance, instDir, saveRoot string) {
+	// Run logwatch, guard, and scheduled snapshots on separate loops so a slow console call
+	// cannot delay early-warning snapshots or starve scheduled backups.
 	var wg sync.WaitGroup
-	wg.Add(3)
+	if lm, ok := ad.(adapter.LogMonitor); ok {
+		poller := lm.NewLogPoller(inst, s.instanceDirs(id, instDir, saveRoot))
+		if poller != nil {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				runTicker(ctx, s.logPollInterval(), func() { s.pollLogsOnce(id, poller) })
+			}()
+		}
+	}
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		runTicker(ctx, s.logPollInterval(), func() { s.pollLogsOnce(id, watcher, saveRoot) })
+		runTicker(ctx, s.guardInterval(), func() { s.evalGuardOnce(ctx, id, ad, instDir) })
 	}()
 	go func() {
 		defer wg.Done()
-		runTicker(ctx, s.guardInterval(), func() { s.evalGuardOnce(ctx, id, instDir) })
-	}()
-	go func() {
-		defer wg.Done()
-		runTicker(ctx, s.snapCheckInterval(), func() { s.maybeScheduledSnapshot(ctx, id, instDir, saveRoot) })
+		runTicker(ctx, s.snapCheckInterval(), func() { s.maybeScheduledSnapshot(ctx, id, ad, instDir, saveRoot) })
 	}()
 	wg.Wait()
 }
 
-func (s *Server) pollLogsOnce(id string, watcher *sevendtd.LogWatcher, saveRoot string) {
-	events, err := watcher.Poll(s.now(), func(ev sevendtd.LogEvent) {
-		if ev.RegionFile == "" {
-			return
-		}
-		s.captureEarlySnapshot(id, saveRoot, ev.RegionFile)
-	})
-	if err != nil {
-		return
-	}
-	for _, ev := range events {
-		msg := ev.RawLine
-		if ev.Kind == sevendtd.EventFellThrough && ev.RegionFile != "" {
-			// Report-only per V1.6/R-02: never auto-delete region files.
-			msg = fmt.Sprintf("[report-only] region=%s %s", ev.RegionFile, ev.RawLine)
-		}
+func (s *Server) pollLogsOnce(id string, poller func(now time.Time) []adapter.RuntimeEvent) {
+	for _, ev := range poller(s.now()) {
 		_ = s.Store.AppendEvent(db.EventEntry{
-			InstanceID: id, EventType: string(ev.Kind), Message: msg,
+			InstanceID: id, EventType: ev.EventType, Message: ev.Message, Result: ev.Result,
 		})
-		if ev.Kind == sevendtd.EventGameReady {
+		if ev.GameReady {
 			rt := s.getRuntime(id)
 			rt.mu.Lock()
 			mgr := rt.mgr
@@ -481,37 +385,7 @@ func (s *Server) pollLogsOnce(id string, watcher *sevendtd.LogWatcher, saveRoot 
 	}
 }
 
-func (s *Server) captureEarlySnapshot(id, saveRoot, regionFile string) {
-	if filepath.Base(regionFile) != regionFile {
-		return
-	}
-	earlyDir := s.earlyDir(id)
-	dst := filepath.Join(earlyDir, regionFile+".early.bak")
-	// Keep the earliest healthy copy so later corruption cannot overwrite it.
-	if rep, err := sevendtd.InspectRegion(dst); err == nil && rep.Healthy() {
-		return
-	}
-	for _, rd := range findRegionDirs(saveRoot) {
-		src := filepath.Join(rd, regionFile)
-		if _, err := os.Stat(src); err != nil {
-			continue
-		}
-		if err := copyFileAtomic(src, dst); err != nil {
-			_ = s.Store.AppendEvent(db.EventEntry{
-				InstanceID: id, EventType: "early_warning_snapshot_failed",
-				Message: regionFile + ": " + err.Error(), Result: "error",
-			})
-			return
-		}
-		_ = s.Store.AppendEvent(db.EventEntry{
-			InstanceID: id, EventType: "early_warning_snapshot",
-			Message: fmt.Sprintf("captured %s", filepath.Base(dst)), Result: "ok",
-		})
-		return
-	}
-}
-
-func (s *Server) evalGuardOnce(ctx context.Context, id, instDir string) {
+func (s *Server) evalGuardOnce(ctx context.Context, id string, ad adapter.Adapter, instDir string) {
 	yamlPath, _, _, err := s.instancePaths(id)
 	if err != nil {
 		return
@@ -543,15 +417,11 @@ func (s *Server) evalGuardOnce(ctx context.Context, id, instDir string) {
 		Now:           now,
 		LastDailyDate: lastDaily,
 	}, func() (int, error) {
-		tc := s.telnetClient(inst, instDir)
-		if tc == nil {
-			return 0, fmt.Errorf("telnet disabled")
+		pc, ok := ad.(adapter.PlayerController)
+		if !ok {
+			return 0, fmt.Errorf("online player count unavailable for adapter %s", inst.Game)
 		}
-		out, err := tc.Exec(ctx, "lpi")
-		if err != nil {
-			return 0, err
-		}
-		return sevendtd.ParsePlayerCount(out)
+		return pc.OnlineCount(ctx, inst, instDir)
 	})
 
 	switch dec.Action {
@@ -586,7 +456,7 @@ func (s *Server) evalGuardOnce(ctx context.Context, id, instDir string) {
 	}
 }
 
-func (s *Server) maybeScheduledSnapshot(ctx context.Context, id, instDir, saveRoot string) {
+func (s *Server) maybeScheduledSnapshot(ctx context.Context, id string, ad adapter.Adapter, instDir, saveRoot string) {
 	yamlPath, _, bakRoot, err := s.instancePaths(id)
 	if err != nil {
 		return
@@ -613,7 +483,7 @@ func (s *Server) maybeScheduledSnapshot(ctx context.Context, id, instDir, saveRo
 	if _, err := os.Stat(saveRoot); err != nil {
 		return
 	}
-	_ = s.saveWorldViaTelnet(ctx, inst, instDir)
+	_ = s.saveWorld(ctx, ad, inst, instDir)
 	res, err := backup.CreateSnapshot(inst, saveRoot, bakRoot, fmt.Sprintf("scheduled_%dh", inst.Backup.IntervalHours), now)
 	if err != nil {
 		_ = s.Store.AppendEvent(db.EventEntry{
@@ -639,59 +509,6 @@ func (s *Server) Shutdown(ctx context.Context) {
 	for _, id := range ids {
 		_, _ = s.stopInstance(ctx, id)
 	}
-}
-
-func findRegionDirs(saveRoot string) []string {
-	var dirs []string
-	_ = filepath.WalkDir(saveRoot, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() && strings.EqualFold(d.Name(), "Region") {
-			dirs = append(dirs, p)
-			return fs.SkipDir
-		}
-		return nil
-	})
-	return dirs
-}
-
-func copyFileAtomic(src, dst string) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
-		return err
-	}
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".early-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if _, err := io.Copy(tmp, in); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, dst); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
 }
 
 func (s *Server) handleStartInstance(w http.ResponseWriter, r *http.Request, sess auth.Session) {

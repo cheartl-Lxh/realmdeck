@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/cheartl-Lxh/realmdeck/adapters/sevendtd"
 	"github.com/cheartl-Lxh/realmdeck/internal/config"
 	"github.com/cheartl-Lxh/realmdeck/internal/db"
 )
@@ -30,7 +31,7 @@ func TestAuthAndCreateTwoInstancesAutoPorts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv := New(dataDir, "127.0.0.1:18080", "0.2.0-m1a", st)
+	srv := New(dataDir, "127.0.0.1:18080", "0.2.0-m1a", st, sevendtd.NewAdapter())
 	srv.Probe = func(int) bool { return true }
 	h := srv.Handler()
 
@@ -96,7 +97,7 @@ func TestSpaceWorldGuardSnapshotRollbackAndSPA(t *testing.T) {
 	hash, _ := bcrypt.GenerateFromPassword([]byte("strong-pass-123"), bcrypt.MinCost)
 	_ = st.UpsertUser("admin", string(hash), "admin")
 
-	srv := New(dataDir, "127.0.0.1:18080", "0.3.0-m1a", st)
+	srv := New(dataDir, "127.0.0.1:18080", "0.3.0-m1a", st, sevendtd.NewAdapter())
 	srv.Probe = func(int) bool { return true }
 	srv.UIFS = fstest.MapFS{"index.html": {Data: []byte("<html>RealmDeck</html>")}}
 	h := srv.Handler()

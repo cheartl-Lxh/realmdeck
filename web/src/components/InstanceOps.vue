@@ -56,6 +56,8 @@ interface OnlinePlayer {
   zombies?: number
   level?: number
   ping?: number
+  group?: string
+  logged_in?: boolean
 }
 
 interface PlayersResponse {
@@ -332,7 +334,7 @@ async function viewInventory(playerId: string) {
 
   <section v-else-if="tab === 'commands'" class="card">
     <h2>指令模板执行（{{ instanceId }}）</h2>
-    <p class="muted">所有指令均走短连接 Telnet，执行前需二次确认，并记录至审计日志。</p>
+    <p class="muted">所有指令均通过适配器控制台通道执行，执行前需二次确认，并记录至审计日志。</p>
     <form aria-label="指令模板表单" @submit.prevent="openCmdConfirm">
       <div class="field">
         <label for="cmd-select">选择指令模板</label>
@@ -433,7 +435,7 @@ async function viewInventory(playerId: string) {
 
   <section v-else-if="tab === 'items'">
     <div class="card" style="margin-bottom: 1rem">
-      <h2>物品目录与刷取（XPath + 散图优先）</h2>
+      <h2>物品目录与刷取</h2>
       <div class="row" style="margin-bottom: 0.75rem">
         <search>
           <form class="row" @submit.prevent="searchItems">
@@ -474,7 +476,7 @@ async function viewInventory(playerId: string) {
           <tr v-for="it in items" :key="it.item_id">
             <td data-label="图标">
               <img v-if="iconUrl(it.icon_path)" :src="iconUrl(it.icon_path)!" :alt="it.display_name" width="28" height="28" class="item-icon" />
-              <span v-else class="muted">图集</span>
+              <span v-else class="muted">-</span>
             </td>
             <th>{{ it.item_id }}</th>
             <td data-label="名称">{{ it.display_name }}</td>
@@ -498,7 +500,7 @@ async function viewInventory(playerId: string) {
   <section v-else-if="tab === 'players'">
     <div v-if="playersData" class="card" style="margin-bottom: 1rem">
       <h2>玩家管理与能力探测（{{ instanceId }}）</h2>
-      <p class="banner">{{ playersData.serverkit.note }}</p>
+      <p v-if="playersData.serverkit?.note" class="banner">{{ playersData.serverkit.note }}</p>
       <p v-if="playersData.online_error" class="muted">在线列表暂不可用（{{ playersData.online_error }}）；离线直写策略：<code>{{ playersData.offline_write_policy }}</code>。</p>
       <div class="field" style="max-width: 360px">
         <label for="player-reason">操作原因（踢出/封禁可选）</label>
@@ -508,21 +510,26 @@ async function viewInventory(playerId: string) {
 
     <div v-if="playersData" tabindex="0" role="region" aria-labelledby="players-caption" class="table-wrapper">
       <table>
-        <caption id="players-caption">在线玩家列表（通过短连接 lpi 获取）</caption>
+        <caption id="players-caption">在线玩家列表（由适配器实时获取）</caption>
         <thead>
-          <tr><th>ID</th><th>玩家名</th><th>生命 / 等级</th><th>坐标</th><th>延迟</th><th>操作</th></tr>
+          <tr><th>ID</th><th>玩家名</th><th>状态 / 分组</th><th>坐标</th><th>延迟</th><th>操作</th></tr>
         </thead>
         <tbody>
           <tr v-if="playersData.online.length === 0"><td colspan="6" class="muted">当前无在线玩家。</td></tr>
           <tr v-for="p in playersData.online" :key="p.id">
             <th>{{ p.id }}</th>
             <td data-label="玩家名">{{ p.name }}</td>
-            <td data-label="状态">HP {{ p.health ?? '-' }} / Lv {{ p.level ?? '-' }}</td>
+            <td data-label="状态">
+              <span v-if="p.group" class="pill">{{ p.group }}</span>
+              <span v-else>HP {{ p.health ?? '-' }} / Lv {{ p.level ?? '-' }}</span>
+            </td>
             <td data-label="坐标"><code>{{ p.pos || '-' }}</code></td>
             <td data-label="延迟">{{ p.ping ?? '-' }} ms</td>
             <td data-label="操作" class="row">
-              <button v-if="playersData.serverkit.inventory_available" type="button" @click="viewInventory(p.id)">背包</button>
+              <button v-if="playersData.serverkit?.inventory_available" type="button" @click="viewInventory(p.id)">背包</button>
               <button v-if="playersData.capabilities.actions.kick" type="button" class="danger" @click="askPlayerAction('kick', p.id)">踢出</button>
+              <button v-if="playersData.capabilities.actions.mute" type="button" @click="askPlayerAction('mute', p.id)">禁言</button>
+              <button v-if="playersData.capabilities.actions.ban" type="button" class="danger" @click="askPlayerAction('ban', p.id)">封禁</button>
               <button v-if="playersData.capabilities.actions.whitelist" type="button" @click="askPlayerAction('whitelist', p.id)">白名单</button>
             </td>
           </tr>

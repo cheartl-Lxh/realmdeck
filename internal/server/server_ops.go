@@ -212,8 +212,8 @@ func (s *Server) handleCreateSnapshot(w http.ResponseWriter, r *http.Request, se
 	trigger := "manual"
 	if mgr != nil {
 		if running, _ := mgr.Status(); running {
-			// Hot backup: flush via short-lived Telnet saveworld before archiving (TC-03).
-			if err := s.saveWorldViaTelnet(r.Context(), inst, filepath.Dir(yamlPath)); err == nil {
+			// Hot backup: flush via adapter console controller before archiving (TC-03).
+			if err := s.saveWorld(r.Context(), s.Adapters[inst.Game], inst, filepath.Dir(yamlPath)); err == nil {
 				trigger = "manual_hot"
 			}
 		}
