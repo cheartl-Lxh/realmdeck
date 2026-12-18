@@ -525,6 +525,109 @@ func BuildManifest(inst *config.Instance, instDir string, now time.Time) (Manife
 	}, nil
 }
 
+// SyncToServerDir mirrors enabled folders from <instDir>/mods/ into serverModsDir
+// and removes any folder present in <instDir>/mods_disabled/ without touching unmanaged folders.
+func SyncToServerDir(instDir, serverModsDir string) (synced, removed int, err error) {
+	if err := os.MkdirAll(serverModsDir, 0o750); err != nil {
+		return 0, 0, fmt.Errorf("mkdir server mods dir: %w", err)
+	}
+	if enEntries, err := os.ReadDir(enabledDir(instDir)); err == nil {
+		for _, e := range enEntries {
+			if !e.IsDir() || strings.HasPrefix(e.Name(), ".install-") {
+				continue
+			}
+			if err := ValidateFolderName(e.Name()); err != nil {
+				continue
+			}
+			src := filepath.Join(enabledDir(instDir), e.Name())
+			dst := filepath.Join(serverModsDir, e.Name())
+			if err := syncDirAtomic(src, dst); err != nil {
+				return synced, removed, fmt.Errorf("sync mod %s: %w", e.Name(), err)
+			}
+			synced++
+		}
+	} else if !os.IsNotExist(err) {
+		return synced, removed, err
+	}
+
+	if disEntries, err := os.ReadDir(disabledDir(instDir)); err == nil {
+		for _, e := range disEntries {
+			if !e.IsDir() || strings.HasPrefix(e.Name(), ".install-") {
+				continue
+			}
+			if err := ValidateFolderName(e.Name()); err != nil {
+				continue
+			}
+			dst := filepath.Join(serverModsDir, e.Name())
+			if _, statErr := os.Stat(dst); statErr == nil {
+				if err := os.RemoveAll(dst); err != nil {
+					return synced, removed, fmt.Errorf("remove disabled mod %s: %w", e.Name(), err)
+				}
+				removed++
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return synced, removed, err
+	}
+	return synced, removed, nil
+}
+
+func syncDirAtomic(src, dst string) error {
+	stage, err := os.MkdirTemp(filepath.Dir(dst), ".sync-*")
+	if err != nil {
+		return err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.RemoveAll(stage)
+		}
+	}()
+
+	err = filepath.WalkDir(src, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil || rel == "." {
+			return err
+		}
+		target := filepath.Join(stage, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o750)
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+			return err
+		}
+		in, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = in.Close() }()
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.Copy(out, in)
+		closeErr := out.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
+	})
+	if err != nil {
+		return err
+	}
+	if err := os.RemoveAll(dst); err != nil {
+		return err
+	}
+	if err := os.Rename(stage, dst); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
 func uniqueStrings(in []string) []string {
 	seen := map[string]bool{}
 	var out []string

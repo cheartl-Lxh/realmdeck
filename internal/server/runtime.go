@@ -20,6 +20,7 @@ import (
 	"github.com/cheartl-Lxh/realmdeck/internal/config"
 	"github.com/cheartl-Lxh/realmdeck/internal/db"
 	"github.com/cheartl-Lxh/realmdeck/internal/guard"
+	"github.com/cheartl-Lxh/realmdeck/internal/mods"
 	"github.com/cheartl-Lxh/realmdeck/internal/runner"
 	"github.com/cheartl-Lxh/realmdeck/internal/space"
 )
@@ -206,6 +207,15 @@ func (s *Server) preStartCheck(id string, inst *config.Instance, instDir, saveRo
 	}
 	if inst.Game != "7dtd" {
 		return nil
+	}
+	// Align RealmDeck's managed mods/ & mods_disabled/ with 7dtd's <serverDir>/Mods/.
+	if synced, removed, err := mods.SyncToServerDir(instDir, filepath.Join(instDir, "server", "Mods")); err != nil {
+		return fmt.Errorf("sync mods to server dir: %w", err)
+	} else if synced > 0 || removed > 0 {
+		_ = s.Store.AppendEvent(db.EventEntry{
+			InstanceID: id, EventType: "mods_synced",
+			Message: fmt.Sprintf("synced=%d removed=%d", synced, removed), Result: "ok",
+		})
 	}
 	earlyDir := s.earlyDir(id)
 	qDir := s.quarantineDir(id)

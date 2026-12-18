@@ -2,7 +2,7 @@
 
 - **日期**：2026-12-18
 - **版本**：`0.4.0-m1b`
-- **阶段结论**：**M1b 核心功能、运行时闭环（`runner + logwatch + telnet + 6h 定时快照`）、本机浏览器全流程点测（含 4 项 UI 修复二次截图复测）以及远端测试机真实 `7DaysToDieServer.exe`（`V 3.4.0 b10`）隔离全链路实测均已通过**；仅剩远端 SteamCMD 公网自更新缓慢（~5 KB/s）改由只读复制本地原版程序替代，以及连续 3 天无人干预长跑与 `mods/` ⇄ `UserDataFolder/Mods` 对齐待后续推进。
+- **阶段结论**：**M1b 开发与实机全链路联调已完成（可进入 M1b 收尾 3 天无人干预长跑验证，或开启 M1.5 / M2）**；已修复 7dtd `mods/` → `server/Mods/` 启服前自动同步并经真实 `7DaysToDieServer.exe`（`V 3.4.0 b10`）验证发现模组目录，双端临时隔离测试目录均已清理。
 
 ## 一、新增与强化模块（`go vet ./... && go test -cover ./...`）
 
@@ -68,8 +68,12 @@
 
 ## 五、未执行与后续待办
 
-- **已复测闭环**：4 项 UI/UX 样式与内联弹窗修补已通过二次浏览器截图复测（4/4 PASS、0 JS 错误）；远端测试机真实 `7DaysToDieServer.exe` 隔离全链路实测通过。
-- **已知待改进（下轮）**：
-  1. 7dtd 实际读取 `<serverDir>/Mods` 或 `<UserDataFolder>/Mods`，当前 RealmDeck 安装至 `<instDir>/mods/`，后续需补齐目录对齐/同步；
-  2. 远端 SSH 非交互令牌下 `wsl.exe` 报拒绝访问，本轮未在远端 WSL2 内重新跑 `0.4.0-m1b` Linux 冒烟（`3d80764` 已在 GitHub Actions `ubuntu-latest` CI `38s` 全绿）；
-  3. 远端隔离目录 `D:\realmdeck-iso-test`（约 `15.83 GB`）暂保留，待用户确认保留做 3 天无人干预长跑或清理。
+- **已复测闭环**：
+  - 4 项 UI/UX 样式与内联弹窗修补通过二次浏览器截图复测（4/4 PASS、0 JS 错误）；
+  - 补齐 `internal/mods.SyncToServerDir`（启服前同步 `mods/` 至 `server/Mods/`、按 `mods_disabled/` 移除已禁用模组、不碰第三方未纳管目录与无 `ModInfo.xml` 配置覆盖目录），并在真实 `7DaysToDieServer.exe`（`V 3.4.0 b10`）上验证 `mods_synced synced=1 removed=0` 且日志 `[MODS] Start loading from: '.../Mods' -> Trying to load from folder: 'RealCsvMod'`；
+  - 代理后 SteamCMD 自更新速度由 `~5 KB/s` 升至 `~140 KB/s`（45s 内下载 `6,235 / 16,269 KB`），连通性已明显改善；
+  - 已完成双端清理：停止本机演示服务并删除 `testdata/local/iso-m1b`，删除远端 `D:\realmdeck-iso-test`（`D:` 恢复 `63.55 GB` 可用），确认线上 `PID 2236` 存活、`sshd` 保持 `Running`。
+- **仅余准出/后续项**：
+  1. 7dtd 3.x 模组 `ModInfo.xml` 要求包含非空 `<DisplayName value="..."/>`（否则游戏端会提示 ignoring），后续可按需在 `mods.go` 增加缺省提醒；
+  2. 远端 SSH 非交互令牌下 `wsl.exe` 报拒绝访问，未在远端 WSL2 内重跑 `0.4.0-m1b` Linux 冒烟（GitHub Actions `ubuntu-latest` CI 已全绿）；
+  3. 连续 **3 天无人干预**长跑验证与真实 **ServerKit** DLL 联调（M1b 正式收口门禁）；完成后即可推进 **M1.5**（离线背包等扩展动作）或 **M2**（泰拉瑞亚 TShock 适配器）。

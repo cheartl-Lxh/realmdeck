@@ -150,3 +150,33 @@ func TestInstallZipSecurityAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSyncToServerDirPreservesUnmanagedAndRemovesDisabled(t *testing.T) {
+	instDir := t.TempDir()
+	srvMods := filepath.Join(instDir, "server", "Mods")
+	// Enabled mod + folder without ModInfo.xml (ULAutostop) + disabled mod + unmanaged third-party mod.
+	_ = os.MkdirAll(filepath.Join(instDir, "mods", "EnabledMod"), 0o750)
+	_ = os.WriteFile(filepath.Join(instDir, "mods", "EnabledMod", "ModInfo.xml"), []byte("<xml/>"), 0o640)
+	_ = os.MkdirAll(filepath.Join(instDir, "mods", "ULAutostop"), 0o750)
+	_ = os.WriteFile(filepath.Join(instDir, "mods", "ULAutostop", "cfg.xml"), []byte("<cfg/>"), 0o640)
+	_ = os.MkdirAll(filepath.Join(instDir, "mods_disabled", "OldMod"), 0o750)
+	_ = os.MkdirAll(filepath.Join(srvMods, "OldMod"), 0o750)
+	_ = os.MkdirAll(filepath.Join(srvMods, "UnmanagedThirdParty"), 0o750)
+
+	synced, removed, err := SyncToServerDir(instDir, srvMods)
+	if err != nil || synced != 2 || removed != 1 {
+		t.Fatalf("unexpected sync result: synced=%d removed=%d err=%v", synced, removed, err)
+	}
+	if _, err := os.Stat(filepath.Join(srvMods, "EnabledMod", "ModInfo.xml")); err != nil {
+		t.Fatalf("enabled mod missing in server/Mods: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(srvMods, "ULAutostop", "cfg.xml")); err != nil {
+		t.Fatalf("ULAutostop override missing in server/Mods: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(srvMods, "OldMod")); !os.IsNotExist(err) {
+		t.Fatalf("disabled mod should be removed from server/Mods")
+	}
+	if _, err := os.Stat(filepath.Join(srvMods, "UnmanagedThirdParty")); err != nil {
+		t.Fatalf("unmanaged mod must not be removed: %v", err)
+	}
+}

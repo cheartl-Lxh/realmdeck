@@ -88,5 +88,6 @@
 | 前端产物（gzip） | `34.47 kB` | `41.07 kB`（构建 `599ms`） | `+6.60 kB` |
 | Win / Linux 单文件（含前端） | `18,186,752` / `18,073,709` B | `19,687,424` / `19,540,279` B | `+1.43 MB` / `+1.40 MB` |
 
-- **远端实测闭环（`LAPTOP-S0O2OK3I`）**：已配置免密 SSH（微软官方签名 `OpenSSH-Win64-v10.4.0.0.msi`）；`3d80764` CI 双端全绿（Ubuntu `38s` / Win `1m49s`）；本机 4 项 UI 修补二次截图复测 4/4 PASS；真实 `7DaysToDieServer.exe`（`V 3.4.0 b10`，`15.83 GB` 只读复制隔离副本）全链路实测通过（TC-11/09/05/03/06/08，`Error sending to console server:` = `0`，线上 `PID 2236` 全程存活），并顺手修复 `Localization.csv`、`.csv` 白名单、Windows TCP/UDP 端口探测 4 处真实缺陷。
-- **待下轮收尾**：`mods/` ⇄ `UserDataFolder/Mods` 目录对齐、连续 3 天无人干预运行，以及确认是否清理远端隔离目录 `D:\realmdeck-iso-test`（`15.83 GB`）。
+- **远端实测闭环（`LAPTOP-S0O2OK3I`）**：已配置免密 SSH（微软官方签名 `OpenSSH-Win64-v10.4.0.0.msi`）；`3d80764` / `7d76b86` CI 双端全绿；本机 4 项 UI 修补二次截图复测 4/4 PASS；真实 `7DaysToDieServer.exe`（`V 3.4.0 b10`）全链路实测通过（TC-11/09/05/03/06/08，`Error sending to console server:` = `0`，线上 `PID 2236` 全程存活），修复 `Localization.csv`、`.csv` 白名单、Windows TCP/UDP 端口探测与 `mods/` → `server/Mods/` 启服前自动同步（验证 `mods_synced` 与游戏 `[MODS]` 识别加载）；代理后 SteamCMD 自更新升至 `~140 KB/s`。
+- **清理完成**：已停止本机演示进程并删除 `testdata/local/iso-m1b` 与远端 `D:\realmdeck-iso-test`（`D:` 恢复 `63.55 GB` 可用），`sshd` 保持 `Running`。
+- **当前阶段与下一步**：**M1a 完成，M1b 功能与实机联调完成（待 3 天无人干预长跑验证正式结项）**；下一步可选 ① 挂真实测试服跑 3 天无人干预 + 可选 ServerKit 联调，或 ② 同步启动 M1.5 / M2（TShock 适配器）。
