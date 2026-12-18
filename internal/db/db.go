@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -114,6 +115,25 @@ type AuditEntry struct {
 	Target        string
 	ParamsSummary string
 	Result        string
+}
+
+type EventEntry struct {
+	ID         int64  `json:"id"`
+	InstanceID string `json:"instance_id"`
+	CreatedAt  string `json:"created_at"`
+	EventType  string `json:"event_type"`
+	Message    string `json:"message"`
+	Actor      string `json:"actor"`
+	Role       string `json:"role"`
+	Result     string `json:"result"`
+}
+
+type ItemCatalogEntry struct {
+	ItemID      string `json:"item_id"`
+	DisplayName string `json:"display_name"`
+	IconPath    string `json:"icon_path"`
+	ModSource   string `json:"mod_source"`
+	UpdatedAt   string `json:"updated_at"`
 }
 
 type StatusSummary struct {
@@ -282,6 +302,134 @@ func (s *Store) ListAudit(limit int) ([]AuditEntry, error) {
 			return nil, err
 		}
 		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) AppendEvent(e EventEntry) error {
+	if e.CreatedAt == "" {
+		e.CreatedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	if e.Actor == "" {
+		e.Actor = "system"
+	}
+	if e.Role == "" {
+		e.Role = "system"
+	}
+	_, err := s.sql.Exec(`
+		INSERT INTO event (instance_id, created_at, event_type, message, actor, role, result)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, e.InstanceID, e.CreatedAt, e.EventType, e.Message, e.Actor, e.Role, e.Result)
+	return err
+}
+
+func (s *Store) ListEvents(instanceID string, limit int) ([]EventEntry, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	var rows *sql.Rows
+	var err error
+	if instanceID != "" {
+		rows, err = s.sql.Query(`
+			SELECT id, instance_id, created_at, event_type, message, actor, role, result
+			FROM event WHERE instance_id = ? ORDER BY id DESC LIMIT ?
+		`, instanceID, limit)
+	} else {
+		rows, err = s.sql.Query(`
+			SELECT id, instance_id, created_at, event_type, message, actor, role, result
+			FROM event ORDER BY id DESC LIMIT ?
+		`, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := []EventEntry{}
+	for rows.Next() {
+		var e EventEntry
+		if err := rows.Scan(&e.ID, &e.InstanceID, &e.CreatedAt, &e.EventType, &e.Message, &e.Actor, &e.Role, &e.Result); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) RecordSnapshot(instanceID, createdAt, path string, sizeBytes int64, triggerReason, modHash string) error {
+	if createdAt == "" {
+		createdAt = time.Now().UTC().Format(config.TimestampLayoutUTC)
+	}
+	_, err := s.sql.Exec(`
+		INSERT INTO snapshot (instance_id, created_at, path, size_bytes, trigger_reason, mod_manifest_hash)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, instanceID, createdAt, path, sizeBytes, triggerReason, modHash)
+	return err
+}
+
+func (s *Store) ReplaceItemCatalog(instanceID string, items []ItemCatalogEntry) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	tx, err := s.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec("DELETE FROM item_catalog WHERE instance_id = ?", instanceID); err != nil {
+		return fmt.Errorf("clear item catalog %s: %w", instanceID, err)
+	}
+	stmt, err := tx.Prepare(`
+		INSERT INTO item_catalog (instance_id, item_id, display_name, icon_path, mod_source, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stmt.Close() }()
+
+	for _, it := range items {
+		ts := it.UpdatedAt
+		if ts == "" {
+			ts = now
+		}
+		if _, err := stmt.Exec(instanceID, it.ItemID, it.DisplayName, it.IconPath, it.ModSource, ts); err != nil {
+			return fmt.Errorf("insert item %s: %w", it.ItemID, err)
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) SearchItemCatalog(instanceID, query string, limit int) ([]ItemCatalogEntry, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	q := "%" + strings.TrimSpace(query) + "%"
+	var rows *sql.Rows
+	var err error
+	if strings.TrimSpace(query) == "" {
+		rows, err = s.sql.Query(`
+			SELECT item_id, display_name, icon_path, mod_source, updated_at
+			FROM item_catalog WHERE instance_id = ? ORDER BY item_id ASC LIMIT ?
+		`, instanceID, limit)
+	} else {
+		rows, err = s.sql.Query(`
+			SELECT item_id, display_name, icon_path, mod_source, updated_at
+			FROM item_catalog WHERE instance_id = ? AND (item_id LIKE ? OR display_name LIKE ?)
+			ORDER BY item_id ASC LIMIT ?
+		`, instanceID, q, q, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := []ItemCatalogEntry{}
+	for rows.Next() {
+		var it ItemCatalogEntry
+		if err := rows.Scan(&it.ItemID, &it.DisplayName, &it.IconPath, &it.ModSource, &it.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
 	}
 	return out, rows.Err()
 }

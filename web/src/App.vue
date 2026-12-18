@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { api } from './api'
+import InstanceOps from './components/InstanceOps.vue'
 
 interface InstanceSummary {
   id: string
@@ -35,6 +37,15 @@ interface AuditEntry {
   Result: string
 }
 
+interface EventEntry {
+  id: number
+  instance_id: string
+  created_at: string
+  event_type: string
+  message: string
+  result: string
+}
+
 interface SpaceReport {
   data_dir: string
   total_bytes: number
@@ -49,9 +60,20 @@ interface SpaceReport {
   }
 }
 
+interface RuntimeStatus {
+  running: boolean
+  status: string
+  pid: number
+  memory_mb: number
+  pending_restart_reason?: string
+  last_snapshot_at?: string
+}
+
+type TabKey = 'instances' | 'snapshots' | 'commands' | 'mods' | 'items' | 'players' | 'space'
+
 const user = ref<{ username: string; role: string } | null>(null)
 const checking = ref(true)
-const tab = ref<'instances' | 'snapshots' | 'space'>('instances')
+const tab = ref<TabKey>('instances')
 const notice = ref('')
 const errMsg = ref('')
 
@@ -60,7 +82,9 @@ const loginPass = ref('')
 
 const instances = ref<InstanceSummary[]>([])
 const selectedId = ref('')
+const runtimeInfo = ref<RuntimeStatus | null>(null)
 const snapshots = ref<SnapshotItem[]>([])
+const events = ref<EventEntry[]>([])
 const audits = ref<AuditEntry[]>([])
 const space = ref<SpaceReport | null>(null)
 const sameVolume = ref(true)
@@ -70,8 +94,30 @@ const rollbackDialog = ref<HTMLDialogElement | null>(null)
 const worldDialog = ref<HTMLDialogElement | null>(null)
 
 const newInst = ref({ id: '', display_name: '', game: '7dtd', game_world: 'Redeker City', game_name: 'MyRWG01' })
-const pendingRollback = ref<string>('')
+const pendingRollback = ref('')
 const editWorld = ref({ id: '', game_world: '', game_name: '', old_world: '', old_name: '' })
+const worldChangeNeedsConfirm = ref(false)
+
+const tabItems: { key: TabKey; label: string }[] = [
+  { key: 'instances', label: '总览与实例' },
+  { key: 'snapshots', label: '存档快照' },
+  { key: 'commands', label: '指令模板' },
+  { key: 'mods', label: '模组管理' },
+  { key: 'items', label: '物品目录' },
+  { key: 'players', label: '玩家管理' },
+  { key: 'space', label: '空间与审计' },
+]
+
+function fmtPorts(raw: string): string {
+  try {
+    const p = JSON.parse(raw) as { game_tcp?: number; game_udp_start?: number; game_udp_end?: number; telnet_tcp?: number }
+    const parts = [`TCP ${p.game_tcp ?? '-'}`, `UDP ${p.game_udp_start ?? '-'}-${p.game_udp_end ?? '-'}`]
+    if (p.telnet_tcp) parts.push(`Telnet ${p.telnet_tcp}`)
+    return parts.join(' · ')
+  } catch {
+    return raw
+  }
+}
 
 function fmtBytes(n: number): string {
   if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`
@@ -80,37 +126,28 @@ function fmtBytes(n: number): string {
   return `${n} B`
 }
 
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
-    ...init,
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) {
-    const err = new Error(data.error || `HTTP ${res.status}`) as Error & { status?: number; payload?: unknown }
-    err.status = res.status
-    err.payload = data
-    throw err
-  }
-  return data as T
-}
-
 async function loadAll() {
   errMsg.value = ''
-  const [st, sp, list, au] = await Promise.all([
+  const [st, sp, list, au, ev] = await Promise.all([
     api<{ same_volume: boolean }>('/api/status'),
     api<SpaceReport>('/api/space'),
     api<InstanceSummary[]>('/api/instances'),
     api<AuditEntry[]>('/api/audit'),
+    api<EventEntry[]>('/api/events'),
   ])
   sameVolume.value = st.same_volume
   space.value = sp
   instances.value = list
   audits.value = au || []
+  events.value = ev || []
   if (!selectedId.value && list.length > 0) selectedId.value = list[0].id
   if (selectedId.value) {
-    snapshots.value = await api<SnapshotItem[]>(`/api/instances/${selectedId.value}/snapshots`)
+    const [snaps, rt] = await Promise.all([
+      api<SnapshotItem[]>(`/api/instances/${selectedId.value}/snapshots`),
+      api<RuntimeStatus>(`/api/instances/${selectedId.value}/runtime`).catch(() => null),
+    ])
+    snapshots.value = snaps
+    runtimeInfo.value = rt
   }
 }
 
@@ -149,10 +186,30 @@ async function onCreateInstance() {
   }
 }
 
-async function onSelectInstance(id: string) {
+async function onSelectInstance(id: string, nextTab?: TabKey) {
   selectedId.value = id
-  tab.value = 'snapshots'
-  snapshots.value = await api<SnapshotItem[]>(`/api/instances/${id}/snapshots`)
+  if (nextTab) tab.value = nextTab
+  const [snaps, rt] = await Promise.all([
+    api<SnapshotItem[]>(`/api/instances/${id}/snapshots`),
+    api<RuntimeStatus>(`/api/instances/${id}/runtime`).catch(() => null),
+  ])
+  snapshots.value = snaps
+  runtimeInfo.value = rt
+}
+
+async function onLifecycle(id: string, action: 'start' | 'stop' | 'restart') {
+  errMsg.value = ''
+  notice.value = ''
+  try {
+    const r = await api<{ status: string; pid?: number; forced?: boolean }>(`/api/instances/${id}/${action}`, {
+      method: 'POST',
+    })
+    notice.value = `实例 ${id} ${action} → ${r.status}${r.pid ? ` (PID ${r.pid})` : ''}${r.forced ? '（超时强杀）' : ''}。`
+    selectedId.value = id
+    await loadAll()
+  } catch (e) {
+    errMsg.value = (e as Error).message
+  }
 }
 
 async function onCreateSnapshot() {
@@ -161,7 +218,7 @@ async function onCreateSnapshot() {
   notice.value = ''
   try {
     const snap = await api<SnapshotItem>(`/api/instances/${selectedId.value}/snapshots`, { method: 'POST' })
-    notice.value = `已生成全量快照 ${snap.dir_name}（${fmtBytes(snap.size_bytes)}）。`
+    notice.value = `已生成全量快照 ${snap.dir_name}（${fmtBytes(snap.size_bytes)}，${snap.manifest.trigger_reason}）。`
     await loadAll()
   } catch (e) {
     errMsg.value = (e as Error).message
@@ -199,6 +256,7 @@ function openEditWorld(inst: InstanceSummary) {
     old_world: inst.game_world,
     old_name: inst.game_name,
   }
+  worldChangeNeedsConfirm.value = false
   worldDialog.value?.showModal()
 }
 
@@ -212,19 +270,28 @@ async function submitWorldUpdate(confirmChange: boolean) {
         confirm_world_change: confirmChange,
       }),
     })
+    worldChangeNeedsConfirm.value = false
     worldDialog.value?.close()
     notice.value = `已更新实例 ${editWorld.value.id} 世界配置。`
     await loadAll()
   } catch (e) {
     const err = e as Error & { status?: number }
     if (err.status === 409 && !confirmChange) {
-      if (confirm(`检测到世界绑定变更：${editWorld.value.old_world}/${editWorld.value.old_name} → ${editWorld.value.game_world}/${editWorld.value.game_name}，可能导致看不到旧存档。确认继续？`)) {
-        await submitWorldUpdate(true)
-      }
+      worldChangeNeedsConfirm.value = true
       return
     }
     errMsg.value = err.message
   }
+}
+
+function onNotify(msg: string) {
+  errMsg.value = ''
+  notice.value = msg
+}
+
+function onError(msg: string) {
+  notice.value = ''
+  errMsg.value = msg
 }
 
 onMounted(async () => {
@@ -246,10 +313,16 @@ onMounted(async () => {
     <section v-else-if="!user" class="card login-wrap">
       <h1>RealmDeck 登录</h1>
       <p class="banner">管理端口默认仅监听 <code>127.0.0.1</code>，切勿直接映射到公网。</p>
-      <p v-if="errMsg" class="banner error">{{ errMsg }}</p>
+      <p v-if="errMsg" class="banner error" role="alert">{{ errMsg }}</p>
       <form @submit.prevent="onLogin">
-        <label>用户名 <input v-model="loginUser" autocomplete="username" required /></label>
-        <label>密码 <input v-model="loginPass" type="password" autocomplete="current-password" required /></label>
+        <div class="field">
+          <label for="login-user">用户名</label>
+          <input id="login-user" v-model="loginUser" name="username" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" required />
+        </div>
+        <div class="field">
+          <label for="login-pass">密码</label>
+          <input id="login-pass" v-model="loginPass" name="password" type="password" autocomplete="current-password" required />
+        </div>
         <button type="submit" class="primary">登录控制台</button>
       </form>
     </section>
@@ -258,7 +331,7 @@ onMounted(async () => {
       <header class="topbar">
         <div class="brand">
           <h1>RealmDeck</h1>
-          <span class="muted">跨平台多游戏开服器 · M1a</span>
+          <span class="muted">跨平台多游戏开服器 · M1b</span>
         </div>
         <div class="row">
           <span class="muted">{{ user.username }}（{{ user.role }}）</span>
@@ -267,22 +340,33 @@ onMounted(async () => {
         </div>
       </header>
 
-      <p v-if="space?.low_space" class="banner error">磁盘剩余空间低于阈值（{{ fmtBytes(space.free_bytes) }}），已禁止启动新实例，请先清理旧快照或日志。</p>
+      <p v-if="space?.low_space" class="banner error" role="alert">磁盘剩余空间低于阈值（{{ fmtBytes(space.free_bytes) }}），已禁止启动新实例，请先清理旧快照或日志。</p>
+      <p v-if="runtimeInfo?.pending_restart_reason" class="banner error" role="alert">
+        守护提示（{{ selectedId }}）：{{ runtimeInfo.pending_restart_reason }}
+        <button type="button" class="danger" style="margin-inline-start: 0.5rem" @click="onLifecycle(selectedId, 'restart')">人工确认重启</button>
+      </p>
       <p v-if="sameVolume" class="banner">提示：存档与备份目录似乎位于同一盘符，建议定期拷贝至其他物理盘；同时请将 <code>data</code> 与存档目录加入杀毒软件白名单。</p>
-      <p v-if="errMsg" class="banner error">{{ errMsg }}</p>
-      <p v-if="notice" class="banner">{{ notice }}</p>
+      <p v-if="errMsg" class="banner error" role="alert">{{ errMsg }}</p>
+      <p v-if="notice" class="banner" role="status" aria-live="polite">{{ notice }}</p>
 
-      <nav class="tabs" aria-label="控制台视图">
-        <button type="button" :class="{ active: tab === 'instances' }" @click="tab = 'instances'">总览与实例</button>
-        <button type="button" :class="{ active: tab === 'snapshots' }" @click="tab = 'snapshots'">存档快照</button>
-        <button type="button" :class="{ active: tab === 'space' }" @click="tab = 'space'">空间与审计</button>
-      </nav>
+      <div class="tablist" role="tablist" aria-label="控制台视图">
+        <button
+          v-for="t in tabItems"
+          :key="t.key"
+          :id="`tab-${t.key}`"
+          type="button"
+          role="tab"
+          :aria-selected="tab === t.key"
+          @click="tab = t.key"
+        >{{ t.label }}</button>
+      </div>
 
-      <section v-if="tab === 'instances'">
+      <section v-if="tab === 'instances'" role="tabpanel" aria-labelledby="tab-instances">
         <div class="grid" v-if="space">
           <div class="card"><div class="muted">磁盘剩余空间</div><div class="metric">{{ fmtBytes(space.free_bytes) }}</div></div>
           <div class="card"><div class="muted">实例总数</div><div class="metric">{{ instances.length }}</div></div>
           <div class="card"><div class="muted">备份占用</div><div class="metric">{{ fmtBytes(space.breakdown.backups_bytes) }}</div></div>
+          <div class="card" v-if="runtimeInfo"><div class="muted">{{ selectedId }} 内存 RSS</div><div class="metric">{{ runtimeInfo.memory_mb }} MB</div></div>
         </div>
         <div class="row" style="margin-bottom: 0.75rem">
           <button type="button" class="primary" @click="createDialog?.showModal()">新建实例</button>
@@ -299,10 +383,12 @@ onMounted(async () => {
                 <th>{{ inst.id }}</th>
                 <td data-label="游戏">{{ inst.game }} · {{ inst.version }}</td>
                 <td data-label="世界">{{ inst.game_world || '-' }} / {{ inst.game_name || '-' }}</td>
-                <td data-label="端口"><code>{{ inst.ports_json }}</code></td>
-                <td data-label="状态"><span class="pill">{{ inst.status }}</span></td>
+                <td data-label="端口"><code>{{ fmtPorts(inst.ports_json) }}</code></td>
+                <td data-label="状态"><span class="pill">{{ inst.status }}<template v-if="inst.pid"> ({{ inst.pid }})</template></span></td>
                 <td data-label="操作" class="row">
-                  <button type="button" @click="onSelectInstance(inst.id)">快照</button>
+                  <button type="button" @click="onLifecycle(inst.id, 'start')">启动</button>
+                  <button type="button" @click="onLifecycle(inst.id, 'stop')">停服</button>
+                  <button type="button" @click="onSelectInstance(inst.id, 'snapshots')">快照</button>
                   <button type="button" @click="openEditWorld(inst)">改世界名</button>
                 </td>
               </tr>
@@ -311,9 +397,10 @@ onMounted(async () => {
         </div>
       </section>
 
-      <section v-else-if="tab === 'snapshots'">
+      <section v-else-if="tab === 'snapshots'" role="tabpanel" aria-labelledby="tab-snapshots">
         <div class="row" style="margin-bottom: 0.75rem">
-          <select v-model="selectedId" aria-label="选择实例" @change="onSelectInstance(selectedId)">
+          <label for="snap-inst-select" class="visually-hidden">选择实例</label>
+          <select id="snap-inst-select" v-model="selectedId" @change="onSelectInstance(selectedId)">
             <option v-for="inst in instances" :key="inst.id" :value="inst.id">{{ inst.id }}</option>
           </select>
           <button type="button" class="primary" :disabled="!selectedId" @click="onCreateSnapshot">立即创建快照</button>
@@ -338,12 +425,40 @@ onMounted(async () => {
         </div>
       </section>
 
-      <section v-else>
+      <div v-else-if="tab === 'commands' || tab === 'mods' || tab === 'items' || tab === 'players'" role="tabpanel" :aria-labelledby="`tab-${tab}`">
+        <div v-if="instances.length > 0" class="row" style="margin-bottom: 0.75rem">
+          <label for="ops-inst-select" class="inline-field">当前实例
+            <select id="ops-inst-select" v-model="selectedId" @change="onSelectInstance(selectedId)">
+              <option v-for="inst in instances" :key="inst.id" :value="inst.id">{{ inst.id }}</option>
+            </select>
+          </label>
+        </div>
+        <InstanceOps :instance-id="selectedId" :tab="tab" @notify="onNotify" @error="onError" @refresh="loadAll" />
+      </div>
+
+      <section v-else role="tabpanel" aria-labelledby="tab-space">
         <div class="grid" v-if="space">
           <div class="card"><div class="muted">实例程序与存档</div><div class="metric">{{ fmtBytes(space.breakdown.instances_bytes) }}</div></div>
           <div class="card"><div class="muted">共享运行时</div><div class="metric">{{ fmtBytes(space.breakdown.runtimes_bytes) }}</div></div>
           <div class="card"><div class="muted">快照备份</div><div class="metric">{{ fmtBytes(space.breakdown.backups_bytes) }}</div></div>
           <div class="card"><div class="muted">日志</div><div class="metric">{{ fmtBytes(space.breakdown.logs_bytes) }}</div></div>
+        </div>
+        <div tabindex="0" role="region" aria-labelledby="event-caption" class="table-wrapper" style="margin-bottom: 1rem">
+          <table>
+            <caption id="event-caption">运行事件与哨兵记录</caption>
+            <thead>
+              <tr><th>时间</th><th>实例</th><th>事件类型</th><th>详情</th></tr>
+            </thead>
+            <tbody>
+              <tr v-if="events.length === 0"><td colspan="4" class="muted">暂无事件记录。</td></tr>
+              <tr v-for="ev in events" :key="ev.id">
+                <th>{{ ev.created_at }}</th>
+                <td data-label="实例">{{ ev.instance_id }}</td>
+                <td data-label="类型"><code>{{ ev.event_type }}</code></td>
+                <td data-label="详情">{{ ev.message }}</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
         <div tabindex="0" role="region" aria-labelledby="audit-caption" class="table-wrapper">
           <table>
@@ -368,11 +483,26 @@ onMounted(async () => {
       <dialog ref="createDialog" aria-labelledby="create-title">
         <h1 id="create-title">新建实例</h1>
         <form @submit.prevent="onCreateInstance">
-          <label>不可变短 ID（小写字母/数字/-/_）<input v-model="newInst.id" required autofocus /></label>
-          <label>显示名称 <input v-model="newInst.display_name" /></label>
-          <label>游戏适配器 <select v-model="newInst.game"><option value="7dtd">七日杀 (7dtd)</option></select></label>
-          <label>GameWorld <input v-model="newInst.game_world" /></label>
-          <label>GameName <input v-model="newInst.game_name" /></label>
+          <div class="field">
+            <label for="new-id">不可变短 ID（小写字母/数字/-/_）*</label>
+            <input id="new-id" v-model="newInst.id" name="id" required autofocus autocorrect="off" autocapitalize="none" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label for="new-name">显示名称</label>
+            <input id="new-name" v-model="newInst.display_name" name="display_name" />
+          </div>
+          <div class="field">
+            <label for="new-game">游戏适配器</label>
+            <select id="new-game" v-model="newInst.game" name="game"><option value="7dtd">七日杀 (7dtd)</option></select>
+          </div>
+          <div class="field">
+            <label for="new-world">GameWorld</label>
+            <input id="new-world" v-model="newInst.game_world" name="game_world" />
+          </div>
+          <div class="field">
+            <label for="new-save">GameName</label>
+            <input id="new-save" v-model="newInst.game_name" name="game_name" />
+          </div>
           <div class="row">
             <button type="button" @click="createDialog?.close()">取消</button>
             <button type="submit" class="primary">创建并自动分配端口</button>
@@ -382,12 +512,21 @@ onMounted(async () => {
 
       <dialog ref="worldDialog" aria-labelledby="world-title">
         <h1 id="world-title">修改世界绑定（{{ editWorld.id }}）</h1>
-        <form @submit.prevent="submitWorldUpdate(false)">
-          <label>GameWorld <input v-model="editWorld.game_world" autofocus /></label>
-          <label>GameName <input v-model="editWorld.game_name" /></label>
+        <form @submit.prevent="submitWorldUpdate(worldChangeNeedsConfirm)">
+          <div class="field">
+            <label for="edit-world">GameWorld</label>
+            <input id="edit-world" v-model="editWorld.game_world" name="game_world" autofocus @input="worldChangeNeedsConfirm = false" />
+          </div>
+          <div class="field">
+            <label for="edit-save">GameName</label>
+            <input id="edit-save" v-model="editWorld.game_name" name="game_name" @input="worldChangeNeedsConfirm = false" />
+          </div>
+          <p v-if="worldChangeNeedsConfirm" class="banner error" role="alert">
+            检测到世界绑定变更：<code>{{ editWorld.old_world }}/{{ editWorld.old_name }}</code> → <code>{{ editWorld.game_world }}/{{ editWorld.game_name }}</code>，可能导致看不到旧存档。
+          </p>
           <div class="row">
-            <button type="button" @click="worldDialog?.close()">取消</button>
-            <button type="submit" class="primary">保存</button>
+            <button type="button" @click="worldChangeNeedsConfirm = false; worldDialog?.close()">取消</button>
+            <button type="submit" :class="worldChangeNeedsConfirm ? 'danger' : 'primary'">{{ worldChangeNeedsConfirm ? '确认变更并保存' : '保存' }}</button>
           </div>
         </form>
       </dialog>

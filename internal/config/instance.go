@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -32,6 +33,7 @@ type Instance struct {
 	Ports         PortsConfig `yaml:"ports"`
 	Backup        BackupCfg   `yaml:"backup"`
 	Guard         GuardCfg    `yaml:"guard"`
+	ServerKitURL  string      `yaml:"serverkit_url,omitempty" json:"serverkit_url,omitempty"`
 	Mods          []ModEntry  `yaml:"mods"`
 }
 
@@ -116,6 +118,9 @@ func (inst *Instance) Validate() error {
 	}
 	if inst.Ports.GameUDPEnd > 0 && inst.Ports.GameUDPStart > inst.Ports.GameUDPEnd {
 		return fmt.Errorf("instance %q: game_udp_start (%d) > game_udp_end (%d)", inst.ID, inst.Ports.GameUDPStart, inst.Ports.GameUDPEnd)
+	}
+	if inst.ServerKitURL != "" && !strings.HasPrefix(inst.ServerKitURL, "http://") && !strings.HasPrefix(inst.ServerKitURL, "https://") {
+		return fmt.Errorf("instance %q: serverkit_url must use http:// or https://", inst.ID)
 	}
 	return nil
 }

@@ -47,6 +47,7 @@ guard:
   memory_threshold_mb: 6144      # 16GB 主机建议 6GB 水位
   daily_restart_time: "05:10"
   require_empty_server: true     # 有人在线阻断，查询失败降级人工确认
+serverkit_url: ""                # 可选，仅启用 ServerKit 背包读取时填写 http(s)://...
 mods: []                         # {name, version, enabled, source_file, sha256}
 ```
 
@@ -78,4 +79,10 @@ mods: []                         # {name, version, enabled, source_file, sha256}
   - `realmdeck --data-dir <dir> status`：输出 DB、实例数、中断任务数、待检查状态；
   - `realmdeck --data-dir <dir> check-region <region-dir> [--repair --early-dir <dir> --quarantine-dir <dir>]`：离线/启服前体检 `.7rg` 文件头与索引表，按需隔离 `error_backup_*` 并执行「预警快照还原 → L1 修复」（默认只读 dry-run）；
   - `realmdeck --data-dir <dir> serve [--listen 127.0.0.1:18080] [--allow-lan]`：未显式传 `--allow-lan` 时强制拒绝非 loopback 监听地址。
-- **最小健康探针**：`GET /api/health` → `{"status":"ok","version":"0.1.0-m1a","bind":"127.0.0.1:18080"}`。
+- **最小健康探针**：`GET /api/health` → `{"status":"ok","version":"0.4.0-m1b","bind":"127.0.0.1:18080"}`。
+- **M1b 运行时与管理 API**（均需会话鉴权，高危操作强校验 `confirm=true` 并写 `audit_log`）：
+  - 生命周期与事件：`POST /api/instances/{id}/{start|stop|restart}`、`GET /api/instances/{id}/runtime`、`GET /api/instances/{id}/events`、`GET /api/events`；
+  - 指令模板：`GET /api/instances/{id}/commands`、`POST /api/instances/{id}/commands/exec`；
+  - 模组管理：`GET /api/instances/{id}/mods`、`POST /api/instances/{id}/mods/upload`、`POST /api/instances/{id}/mods/{folder}/toggle`、`DELETE /api/instances/{id}/mods/{folder}?confirm=true`、`GET /api/instances/{id}/mods/manifest`；
+  - 物品目录：`POST /api/instances/{id}/items/refresh`、`GET /api/instances/{id}/items?q=...`、`GET /api/instances/{id}/items/icon/{filename}`；
+  - 玩家与 ServerKit：`GET /api/instances/{id}/players`、`POST /api/instances/{id}/players/action`、`GET /api/instances/{id}/players/{playerId}/inventory`。

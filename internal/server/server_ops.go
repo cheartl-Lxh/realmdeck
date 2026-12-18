@@ -82,6 +82,7 @@ func (s *Server) handleUpdateInstance(w http.ResponseWriter, r *http.Request, se
 		GameName           *string           `json:"game_name"`
 		Backup             *config.BackupCfg `json:"backup"`
 		Guard              *config.GuardCfg  `json:"guard"`
+		ServerKitURL       *string           `json:"serverkit_url"`
 		ConfirmWorldChange bool              `json:"confirm_world_change"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
@@ -103,6 +104,9 @@ func (s *Server) handleUpdateInstance(w http.ResponseWriter, r *http.Request, se
 	}
 	if req.Guard != nil {
 		next.Guard = *req.Guard
+	}
+	if req.ServerKitURL != nil {
+		next.ServerKitURL = strings.TrimSpace(*req.ServerKitURL)
 	}
 	if err := next.Validate(); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -201,15 +205,29 @@ func (s *Server) handleCreateSnapshot(w http.ResponseWriter, r *http.Request, se
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "instance not found"})
 		return
 	}
-	res, err := backup.CreateSnapshot(inst, saveRoot, bakRoot, "manual", time.Now())
+	rt := s.getRuntime(id)
+	rt.mu.Lock()
+	mgr := rt.mgr
+	rt.mu.Unlock()
+	trigger := "manual"
+	if mgr != nil {
+		if running, _ := mgr.Status(); running {
+			// Hot backup: flush via short-lived Telnet saveworld before archiving (TC-03).
+			if err := s.saveWorldViaTelnet(r.Context(), inst, filepath.Dir(yamlPath)); err == nil {
+				trigger = "manual_hot"
+			}
+		}
+	}
+	res, err := backup.CreateSnapshot(inst, saveRoot, bakRoot, trigger, s.now())
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	_, _ = backup.Prune(bakRoot, inst.Backup.KeepCount)
+	_ = s.Store.RecordSnapshot(id, res.Manifest.CreatedAtUTC, res.Dir, res.Size, res.Manifest.TriggerReason, res.Manifest.ModManifestHash)
 	_ = s.Store.AppendAudit(db.AuditEntry{
 		Actor: sess.Username, Role: sess.Role, Action: "create_snapshot",
-		Target: id, ParamsSummary: filepath.Base(res.Dir), Result: "ok",
+		Target: id, ParamsSummary: filepath.Base(res.Dir) + " trigger=" + trigger, Result: "ok",
 	})
 	writeJSON(w, http.StatusCreated, SnapshotItem{
 		DirName:  filepath.Base(res.Dir),

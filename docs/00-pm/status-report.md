@@ -74,3 +74,18 @@
 | Win / Linux 单文件（含前端） | `18,186,752` / `18,073,503` B | `18,186,752` / `18,073,709` B | 持平（~17.3 / 17.2 MB） |
 
 - **下一阶段建议（新开会话衔接 M1b）**：① 隔离测试目录接 `steamcmd` 实跑 `runner + logwatch + telnet + 6h 定时快照` 闭环并做浏览器人工点测；② 开发 M1b（指令模板、模组校验/`mods_disabled/`/清单导出、物品目录 XPath+散图、玩家管理与可选 ServerKit）。
+
+### 迭代 5：M1b 功能补全、运行时闭环联调与浏览器点测（已完成）
+
+- **交付模块**：`internal/commands`（`96.9%`）、`internal/mods`（`77.7%`）、`internal/players`（`82.2%`）、`adapters/sevendtd/items.go` + 扩展 `players.go`（`75.8%`）、`internal/server/{runtime,server_m1b,mem_windows,mem_unix}.go`（`55.4%`）、`internal/db` 表读写补齐（`71.2%`）、`web/src/{api.ts,components/InstanceOps.vue,App.vue}`；详报见 [m1b-acceptance-report.md](../04-testing/m1b-acceptance-report.md)。
+- **隔离联调与浏览器点测**：在 `testdata/local/iso-m1b` 运行 `realmdeck-windows-amd64.exe`（`0.4.0-m1b`）+ Mock `7DaysToDieServer.exe`，全流程 9/9 通过（0 JS 错误），验证 `runner` + `LogWatcher`（含 `.early.bak` 与 `FELLTHROUGHWORLD` 仅报告）+ 短连接 Telnet + `6h` 定时快照（假时钟单测）+ TC-05/06/07/09；修复点测发现的 4 处 UI 换行与弹窗一致性问题。
+- **量化前后对比（迭代 4 → 迭代 5 / M1b）**：
+
+| 指标 | 迭代 4（M1a） | 迭代 5（M1b） | 变化 |
+| :--- | :--- | :--- | :--- |
+| Go 文件 / 行数 / 字节 | `37` / `4,067` / `118,732` B | `50` / `7,629` / `228,412` B | `+13` / `+3,562` / `+109,680` B |
+| 全绿测试包数 | `11` | `14` | `+3` |
+| 前端产物（gzip） | `34.47 kB` | `41.07 kB`（构建 `599ms`） | `+6.60 kB` |
+| Win / Linux 单文件（含前端） | `18,186,752` / `18,073,709` B | `19,687,424` / `19,540,279` B | `+1.43 MB` / `+1.40 MB` |
+
+- **待目标主机验证**：真实 SteamCMD `294420` 完整测试服（~18 GB）联调及连续 3 天无人工干预运行。

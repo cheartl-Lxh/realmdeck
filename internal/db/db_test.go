@@ -85,4 +85,20 @@ func TestOpenSyncAuditAndJobRecovery(t *testing.T) {
 	if sum.InstanceCount != 1 || sum.UserCount != 1 || sum.InterruptedJobs != 1 || sum.AuditCount != 1 {
 		t.Fatalf("unexpected summary: %+v", sum)
 	}
+
+	if err := st.AppendEvent(EventEntry{InstanceID: "7dtd-main", EventType: "game_ready", Message: "StartGame done"}); err != nil {
+		t.Fatal(err)
+	}
+	if evs, err := st.ListEvents("7dtd-main", 10); err != nil || len(evs) != 1 || evs[0].EventType != "game_ready" {
+		t.Fatalf("ListEvents mismatch: %+v err=%v", evs, err)
+	}
+	if err := st.RecordSnapshot("7dtd-main", "20261218-120000Z", "bak/snap", 123, "scheduled_6h", "hash"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceItemCatalog("7dtd-main", []ItemCatalogEntry{{ItemID: "modBlade", DisplayName: "模组光剑", IconPath: "loose:blade.png", ModSource: "DemoMod"}}); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := st.SearchItemCatalog("7dtd-main", "光剑", 10); err != nil || len(items) != 1 || items[0].ItemID != "modBlade" {
+		t.Fatalf("SearchItemCatalog mismatch: %+v err=%v", items, err)
+	}
 }

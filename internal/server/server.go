@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -20,14 +21,27 @@ import (
 )
 
 type Server struct {
-	DataDir  string
-	BindAddr string
-	Version  string
-	Store    *db.Store
-	Auth     *auth.Manager
-	Probe    ports.ProbeFunc
-	Adapters map[string]adapter.Adapter
-	UIFS     fs.FS
+	DataDir                           string
+	BindAddr                          string
+	Version                           string
+	Store                             *db.Store
+	Auth                              *auth.Manager
+	Probe                             ports.ProbeFunc
+	Adapters                          map[string]adapter.Adapter
+	UIFS                              fs.FS
+	MinFreeBytes                      int64
+	LogPollInterval                   time.Duration
+	GuardInterval                     time.Duration
+	SnapshotCheckInterval             time.Duration
+	ScheduledSnapshotIntervalOverride time.Duration
+	SaveWaitDuration                  time.Duration
+	StopTimeout                       time.Duration
+	Clock                             func() time.Time
+	MemUsageFn                        func(pid int) (int, error)
+	ResolveCommand                    func(inst *config.Instance, instDir string) (string, []string, string, error)
+	TelnetPasswordFn                  func(inst *config.Instance, instDir string) string
+	rtMu                              sync.Mutex
+	runtimes                          map[string]*instanceRuntime
 }
 
 func New(dataDir, bindAddr, version string, store *db.Store) *Server {
@@ -61,6 +75,25 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/instances/{id}/snapshots", s.requireAuth(s.handleListSnapshots))
 	mux.HandleFunc("POST /api/instances/{id}/snapshots", s.requireAuth(s.handleCreateSnapshot))
 	mux.HandleFunc("POST /api/instances/{id}/rollback", s.requireAuth(s.handleRollback))
+	mux.HandleFunc("POST /api/instances/{id}/start", s.requireAuth(s.handleStartInstance))
+	mux.HandleFunc("POST /api/instances/{id}/stop", s.requireAuth(s.handleStopInstance))
+	mux.HandleFunc("POST /api/instances/{id}/restart", s.requireAuth(s.handleRestartInstance))
+	mux.HandleFunc("GET /api/instances/{id}/runtime", s.requireAuth(s.handleRuntimeStatus))
+	mux.HandleFunc("GET /api/instances/{id}/events", s.requireAuth(s.handleListEvents))
+	mux.HandleFunc("GET /api/events", s.requireAuth(s.handleListEvents))
+	mux.HandleFunc("GET /api/instances/{id}/commands", s.requireAuth(s.handleListCommands))
+	mux.HandleFunc("POST /api/instances/{id}/commands/exec", s.requireAuth(s.handleExecCommand))
+	mux.HandleFunc("GET /api/instances/{id}/mods", s.requireAuth(s.handleListMods))
+	mux.HandleFunc("POST /api/instances/{id}/mods/upload", s.requireAuth(s.handleUploadMod))
+	mux.HandleFunc("POST /api/instances/{id}/mods/{folder}/toggle", s.requireAuth(s.handleToggleMod))
+	mux.HandleFunc("DELETE /api/instances/{id}/mods/{folder}", s.requireAuth(s.handleDeleteMod))
+	mux.HandleFunc("GET /api/instances/{id}/mods/manifest", s.requireAuth(s.handleModManifest))
+	mux.HandleFunc("POST /api/instances/{id}/items/refresh", s.requireAuth(s.handleRefreshItems))
+	mux.HandleFunc("GET /api/instances/{id}/items", s.requireAuth(s.handleSearchItems))
+	mux.HandleFunc("GET /api/instances/{id}/items/icon/{filename}", s.requireAuth(s.handleItemIcon))
+	mux.HandleFunc("GET /api/instances/{id}/players", s.requireAuth(s.handleListPlayers))
+	mux.HandleFunc("POST /api/instances/{id}/players/action", s.requireAuth(s.handlePlayerAction))
+	mux.HandleFunc("GET /api/instances/{id}/players/{playerId}/inventory", s.requireAuth(s.handlePlayerInventory))
 	mux.HandleFunc("GET /api/audit", s.requireAuth(s.handleListAudit))
 	if s.UIFS != nil {
 		mux.Handle("/", spaHandler(s.UIFS))

@@ -7,3 +7,4 @@
 | 2026-12-18 | ADR-001 | 架构决策 | Go 1.23+ 单可执行文件 + `embed.FS` Vue 3/TS/Vite + `modernc.org/sqlite`（WAL）+ Go 内建适配器接口与声明式 YAML | 零 CGO 交叉编译 Win/Linux，干净主机零外部脚本运行时依赖 |
 | 2026-12-18 | ADR-002 | 环境决策 | 本机 Go 缓存迁至 `D:\apps\go`；Linux 验收环境部署在远端 `D:\WSL\Ubuntu-24.04`（WSL 3.0.5，3GB/2 核，`systemd=true`），并按最小权限创建普通运维账号 `lxh`（默认登录、`sudo`、未设弱密码）与无登录服务账号 `realmdeck` | 规避本机 `C:` 盘低空间与远端 16GB 内存争用，符合生产最小权限规范 |
 | 2026-12-18 | ADR-003 | 流程决策 | 建立 `docs/00-pm/` 至 `docs/06-archive/` 分类目录，严格执行阶段文档门禁与量化度量记录 | 响应项目管理规范要求，保证文档与代码同步演进 |
+| 2026-12-18 | M1b（`0.4.0-m1b`） | 功能与契约 | ① 接入运行时监管（`runner` + `LogWatcher` 共享读预警快照 + 短连接 Telnet + `guard` RSS 评估 + 6h 定时快照 + 崩溃防死循环）；② `instance.yaml` 增加可选 `serverkit_url`；③ 交付指令模板、模组安全校验/`mods_disabled/`/清单导出、物品目录（XPath+散图）、玩家管理与可选 ServerKit HTTP API 及内嵌前端 | 完成 M1b 核心交付并经隔离 Mock 服务端与浏览器点测验证（详见 `m1b-acceptance-report.md`） |
