@@ -1,0 +1,20 @@
+[Unit]
+Description=RealmDeck Multi-Game Server Manager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=realmdeck
+Group=realmdeck
+WorkingDirectory=/var/lib/realmdeck
+ExecStart=/opt/realmdeck/realmdeck --data-dir /var/lib/realmdeck serve --listen 127.0.0.1:18080
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/realmdeck /var/log/realmdeck
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

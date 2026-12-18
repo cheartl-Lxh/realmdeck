@@ -51,7 +51,9 @@ RealmDeck 把这些经验固化为开箱即用的工具：**单个可执行程�
 
 ## 状态
 
-已进入 **M1a 迭代 3 → 4**（单文件已内嵌 Vue 3 控制台并完成 Ubuntu 实机冒烟，下一步为 SteamCMD 安装器与进程/守护托管）。
+- 已通过单元/模拟/实机冒烟验证，详见 [m1a-iter4-acceptance-report.md](docs/04-testing/m1a-iter4-acceptance-report.md)。
+
+**M1a 核心能力已完成**，即将进入隔离实机联调与 **M1b**（指令模板、模组、物品目录、玩家管理）。
 
 ## License
 

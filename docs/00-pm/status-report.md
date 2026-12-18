@@ -60,3 +60,17 @@
 | Win / Linux 单文件（含前端） | `16.8 MB` / `16.8 MB` | `17.3 MB` / `17.2 MB` | `+0.5 MB` |
 
 - **下一步（迭代 4 / M1a 收口）**：SteamCMD 安装器与进程托管（启停/日志流/崩溃与内存阈值守护/定时 6h 快照）、`systemd` unit 模板与 Windows 启动脚本、M1a 端到端验收报告。
+
+### 迭代 4：M1a 收口（进程托管、SteamCMD/XML/`lpi` 与部署模板）（已完成）
+
+- **交付模块**：`internal/runner`（单测 `81.8%`）、`adapters/sevendtd/{steamcmd,players}.go`（包覆盖率 `67.4%`）、`deploy/systemd/realmdeck.service`、`deploy/windows/start-realmdeck.ps1`；验收报告见 [m1a-iter4-acceptance-report.md](../04-testing/m1a-iter4-acceptance-report.md)。
+- **待查检查项闭环**：`7644bc2` CI（Ubuntu+Windows+pnpm 12+`embed_ui`）全绿；远端 `7DTD-log-watch` `Running`、`PID 2236` `StartGame done` 且坏头错误 `0`；`start-realmdeck.ps1` 0 语法错误；`realmdeck.service` `systemd-analyze verify` 0 语法错误（仅提示未安装可执行文件）。
+- **量化前后对比（迭代 3 → 迭代 4）**：
+
+| 指标 | 迭代 3 | 迭代 4 | 变化 |
+| :--- | :--- | :--- | :--- |
+| Go 文件 / 行数 / 字节 | `31` / `3,696` / `109,042` B | `37` / `4,067` / `118,732` B | `+6` / `+371` / `+9,690` B |
+| 全绿测试包数 | `10` | `11` | `+1`（`runner 81.8%`） |
+| Win / Linux 单文件（含前端） | `18,186,752` / `18,073,503` B | `18,186,752` / `18,073,709` B | 持平（~17.3 / 17.2 MB） |
+
+- **下一阶段建议（新开会话衔接 M1b）**：① 隔离测试目录接 `steamcmd` 实跑 `runner + logwatch + telnet + 6h 定时快照` 闭环并做浏览器人工点测；② 开发 M1b（指令模板、模组校验/`mods_disabled/`/清单导出、物品目录 XPath+散图、玩家管理与可选 ServerKit）。

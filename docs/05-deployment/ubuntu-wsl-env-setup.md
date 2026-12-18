@@ -56,3 +56,8 @@ default=lxh
 - `PID1=systemd`、`systemctl is-system-running` 为 `running`；
 - 资源限制生效（`nproc=2`、总内存 `2.8Gi`、Swap `1.0Gi`）；
 - 验收完毕已执行 `wsl --shutdown` 释放内存。
+
+## 六、服务托管单元（M1a 交付）
+
+- 模板文件：[deploy/systemd/realmdeck.service](../../deploy/systemd/realmdeck.service)（安装至 `/etc/systemd/system/realmdeck.service` 并 `chmod 0644`，配合 `/opt/realmdeck/realmdeck` `chmod 0755`）。
+- 已通过 `systemd-analyze verify` 语法校验。
