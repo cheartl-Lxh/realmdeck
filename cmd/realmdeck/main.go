@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -17,9 +16,10 @@ import (
 
 	"github.com/cheartl-Lxh/realmdeck/adapters/sevendtd"
 	"github.com/cheartl-Lxh/realmdeck/internal/db"
+	"github.com/cheartl-Lxh/realmdeck/internal/server"
 )
 
-const version = "0.1.0-m1a"
+const version = "0.2.0-m1a"
 
 func main() {
 	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
@@ -197,19 +197,6 @@ func ValidateBindAddr(addr string, allowLAN bool) error {
 	return nil
 }
 
-func newMux(listen string) *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"status":  "ok",
-			"version": version,
-			"bind":    listen,
-		})
-	})
-	return mux
-}
-
 func cmdServe(dataDir string, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	listen := fs.String("listen", "127.0.0.1:18080", "HTTP listen address")
@@ -231,9 +218,10 @@ func cmdServe(dataDir string, args []string, stdout io.Writer) error {
 		_, _ = fmt.Fprintf(stdout, "WARNING: binding %s beyond loopback; do NOT expose management port to the public internet\n", *listen)
 	}
 	_, _ = fmt.Fprintf(stdout, "RealmDeck %s listening on http://%s\n", version, *listen)
+	api := server.New(dataDir, *listen, version, st)
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           newMux(*listen),
+		Handler:           api.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	return srv.ListenAndServe()

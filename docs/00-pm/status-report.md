@@ -29,3 +29,20 @@
 | Go 版本基线 | `1.23` | `1.26.0` | `modernc.org/sqlite v1.64.0` 自动升级（已同步 CI 与文档） |
 
 - **下一步（迭代 2）**：多实例端口分配器、全世界 6 小时快照/回滚（含 `prerollback_*`）、守护重启（含在线人数校验降级）、HTTP API 与 Vue 3 前端骨架、以及脱敏 `.7rg` 实样验证。
+
+### 迭代 2：M1a 后端核心模块闭环 + 真实 `.7rg` 实样只读验证（已完成）
+
+- **交付模块**：`internal/ports`、`internal/guard`、`internal/backup`、`internal/auth`、`internal/server`、`adapters/sevendtd/spec.go`，升级 `cmd/realmdeck` 至 `0.2.0-m1a` 并补齐 `check-region` CLI 测试；详报见 [m1a-iter2-test-report.md](../04-testing/m1a-iter2-test-report.md)。
+- **实机验证**：远端线上存档 **103 个真实 `.7rg` 文件只读体检 `checked=103 bad=0`（0 误报）**；GitHub Actions CI（Win+Linux）`8e30c5b` 全绿。
+- **量化前后对比**：
+
+| 指标 | 迭代 1 | 迭代 2 | 变化 |
+| :--- | :--- | :--- | :--- |
+| Go 文件数 | `13` | `24` | `+11` |
+| Go 代码总行数 | `1,832` | `3,119` | `+1,287` |
+| Go 源码总字节数 | `53,094` B | `91,132` B | `+38,038` B |
+| 单测通过包数 | `4`（含 1 纯接口包） | `9`（含 1 纯接口包） | `+5` |
+| `cmd/realmdeck` 覆盖率 | `44.1%` | `63.4%` | `+19.3%` |
+| Windows / Linux 体积 | `16.0 MB` / `15.9 MB` | `16.8 MB` / `16.8 MB` | `+0.9 MB` |
+
+- **下一步（迭代 3）**：`internal/space` 低空间拒启、Vue 3 + TypeScript + Vite 前端骨架与 `embed.FS` 内嵌打包、快照/回滚与守护管理 HTTP API。

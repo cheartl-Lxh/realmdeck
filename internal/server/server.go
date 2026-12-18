@@ -1,0 +1,263 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/cheartl-Lxh/realmdeck/adapters/sevendtd"
+	"github.com/cheartl-Lxh/realmdeck/internal/adapter"
+	"github.com/cheartl-Lxh/realmdeck/internal/auth"
+	"github.com/cheartl-Lxh/realmdeck/internal/backup"
+	"github.com/cheartl-Lxh/realmdeck/internal/config"
+	"github.com/cheartl-Lxh/realmdeck/internal/db"
+	"github.com/cheartl-Lxh/realmdeck/internal/ports"
+)
+
+type Server struct {
+	DataDir  string
+	BindAddr string
+	Version  string
+	Store    *db.Store
+	Auth     *auth.Manager
+	Probe    ports.ProbeFunc
+	Adapters map[string]adapter.Adapter
+}
+
+func New(dataDir, bindAddr, version string, store *db.Store) *Server {
+	s7 := sevendtd.NewAdapter()
+	return &Server{
+		DataDir:  dataDir,
+		BindAddr: bindAddr,
+		Version:  version,
+		Store:    store,
+		Auth:     auth.NewManager(24 * time.Hour),
+		Probe:    ports.DefaultTCPProbe,
+		Adapters: map[string]adapter.Adapter{
+			s7.Spec().ID: s7,
+		},
+	}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", s.handleHealth)
+	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
+	mux.HandleFunc("GET /api/auth/me", s.requireAuth(s.handleMe))
+	mux.HandleFunc("GET /api/status", s.requireAuth(s.handleStatus))
+	mux.HandleFunc("GET /api/adapters", s.requireAuth(s.handleAdapters))
+	mux.HandleFunc("GET /api/instances", s.requireAuth(s.handleListInstances))
+	mux.HandleFunc("POST /api/instances", s.requireAuth(s.handleCreateInstance))
+	mux.HandleFunc("GET /api/audit", s.requireAuth(s.handleListAudit))
+	return mux
+}
+
+type authedHandler func(w http.ResponseWriter, r *http.Request, sess auth.Session)
+
+func (s *Server) requireAuth(next authedHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		sess, _, ok := s.Auth.FromRequest(r)
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		next(w, r, sess)
+	}
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":  "ok",
+		"version": s.Version,
+		"bind":    s.BindAddr,
+	})
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	u, err := s.Store.GetUser(strings.TrimSpace(req.Username))
+	if err != nil || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(req.Password)) != nil {
+		_ = s.Store.AppendAudit(db.AuditEntry{
+			Actor: req.Username, Role: "anonymous", Action: "login", Target: req.Username, Result: "denied",
+		})
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
+		return
+	}
+	tok, exp, err := s.Auth.Create(u.Username, u.Role)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "session error"})
+		return
+	}
+	s.Auth.SetCookie(w, tok, exp)
+	_ = s.Store.AppendAudit(db.AuditEntry{
+		Actor: u.Username, Role: u.Role, Action: "login", Target: u.Username, Result: "ok",
+	})
+	writeJSON(w, http.StatusOK, map[string]string{"username": u.Username, "role": u.Role})
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if _, tok, ok := s.Auth.FromRequest(r); ok {
+		s.Auth.Delete(tok)
+	}
+	s.Auth.ClearCookie(w)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, _ *http.Request, sess auth.Session) {
+	writeJSON(w, http.StatusOK, map[string]string{"username": sess.Username, "role": sess.Role})
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request, _ auth.Session) {
+	sum, err := s.Store.Summary()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	mode, _ := s.Store.JournalMode()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version":     s.Version,
+		"journal":     mode,
+		"summary":     sum,
+		"same_volume": backup.SameVolume(filepath.Join(s.DataDir, "instances"), filepath.Join(s.DataDir, "backups")),
+	})
+}
+
+func (s *Server) handleAdapters(w http.ResponseWriter, _ *http.Request, _ auth.Session) {
+	out := make([]adapter.Spec, 0, len(s.Adapters))
+	for _, a := range s.Adapters {
+		out = append(out, a.Spec())
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleListInstances(w http.ResponseWriter, _ *http.Request, _ auth.Session) {
+	list, err := s.Store.ListInstances()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreateInstance(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+	var req struct {
+		ID          string `json:"id"`
+		DisplayName string `json:"display_name"`
+		Game        string `json:"game"`
+		Version     string `json:"version"`
+		GameWorld   string `json:"game_world"`
+		GameName    string `json:"game_name"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	ad, ok := s.Adapters[req.Game]
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unsupported game adapter"})
+		return
+	}
+	if err := config.ValidateInstanceID(req.ID); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	existing, err := s.Store.ListInstances()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	var used []config.PortsConfig
+	for _, e := range existing {
+		if e.ID == req.ID {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "instance id already exists"})
+			return
+		}
+		var pc config.PortsConfig
+		if err := json.Unmarshal([]byte(e.PortsJSON), &pc); err == nil {
+			used = append(used, pc)
+		}
+	}
+
+	allocated, err := ports.Allocate(ad.Spec().Ports, used, s.Probe)
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	if req.Version == "" {
+		req.Version = "public"
+	}
+	if req.DisplayName == "" {
+		req.DisplayName = req.ID
+	}
+
+	inst := &config.Instance{
+		SchemaVersion: config.SchemaVersion,
+		ID:            req.ID,
+		DisplayName:   req.DisplayName,
+		Game:          req.Game,
+		Version:       req.Version,
+		ServerDir:     "server",
+		SaveDir:       "saves",
+		GameWorld:     req.GameWorld,
+		GameName:      req.GameName,
+		Ports:         allocated,
+		Backup: config.BackupCfg{
+			IntervalHours:   6,
+			KeepCount:       16,
+			BackupAllWorlds: true,
+		},
+		Guard: config.GuardCfg{
+			CrashRestart:       true,
+			MemoryThresholdMB:  6144,
+			DailyRestartTime:   "05:10",
+			RequireEmptyServer: true,
+		},
+	}
+
+	yamlPath := filepath.Join(s.DataDir, "instances", inst.ID, config.InstanceFilename)
+	if _, err := config.SaveInstance(yamlPath, inst); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.Store.SyncInstanceIndex(inst); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	_ = s.Store.AppendAudit(db.AuditEntry{
+		Actor:         sess.Username,
+		Role:          sess.Role,
+		Action:        "create_instance",
+		Target:        inst.ID,
+		ParamsSummary: "game=" + inst.Game,
+		Result:        "ok",
+	})
+	writeJSON(w, http.StatusCreated, inst)
+}
+
+func (s *Server) handleListAudit(w http.ResponseWriter, _ *http.Request, _ auth.Session) {
+	logs, err := s.Store.ListAudit(100)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, logs)
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}

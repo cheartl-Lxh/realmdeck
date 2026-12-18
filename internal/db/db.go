@@ -286,6 +286,53 @@ func (s *Store) ListAudit(limit int) ([]AuditEntry, error) {
 	return out, rows.Err()
 }
 
+type UserRecord struct {
+	Username     string
+	PasswordHash string
+	Role         string
+}
+
+type InstanceSummary struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"display_name"`
+	Game        string `json:"game"`
+	Version     string `json:"version"`
+	GameWorld   string `json:"game_world"`
+	GameName    string `json:"game_name"`
+	PortsJSON   string `json:"ports_json"`
+	Status      string `json:"status"`
+	PID         int    `json:"pid"`
+	UpdatedAt   string `json:"updated_at"`
+}
+
+func (s *Store) GetUser(username string) (UserRecord, error) {
+	var u UserRecord
+	err := s.sql.QueryRow(`SELECT username, password_hash, role FROM user WHERE username = ?`, username).
+		Scan(&u.Username, &u.PasswordHash, &u.Role)
+	return u, err
+}
+
+func (s *Store) ListInstances() ([]InstanceSummary, error) {
+	rows, err := s.sql.Query(`
+		SELECT id, display_name, game, version, game_world, game_name, ports_json, status, pid, updated_at
+		FROM instance ORDER BY id ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := []InstanceSummary{}
+	for rows.Next() {
+		var it InstanceSummary
+		if err := rows.Scan(&it.ID, &it.DisplayName, &it.Game, &it.Version, &it.GameWorld, &it.GameName, &it.PortsJSON, &it.Status, &it.PID, &it.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) UpsertUser(username, passwordHash, role string) error {
 	if username == "" || passwordHash == "" {
 		return fmt.Errorf("username and password hash are required")
