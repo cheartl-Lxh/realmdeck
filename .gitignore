@@ -1,0 +1,52 @@
+# Binaries & build outputs
+/bin/
+/dist/
+/build/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Go
+go.work
+go.work.sum
+coverage.txt
+vendor/
+
+# Frontend (Node / Vite)
+node_modules/
+web/dist/
+web/.vite/
+*.tsbuildinfo
+
+# Local runtime data & SQLite
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+/logs/
+/backups/
+/instances/
+/runtimes/
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# OS & editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
