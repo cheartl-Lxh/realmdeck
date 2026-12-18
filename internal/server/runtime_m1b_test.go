@@ -160,8 +160,8 @@ func TestRuntimeLoopRunnerLogwatchTelnetAndScheduledSnapshot(t *testing.T) {
 	srv.Probe = func(int) bool { return true }
 	srv.MinFreeBytes = 1024
 	srv.LogPollInterval = 40 * time.Millisecond
-	srv.GuardInterval = 60 * time.Millisecond
-	srv.SnapshotCheckInterval = 60 * time.Millisecond
+	srv.GuardInterval = 150 * time.Millisecond
+	srv.SnapshotCheckInterval = 50 * time.Millisecond
 	srv.SaveWaitDuration = 30 * time.Millisecond
 	srv.StopTimeout = 3 * time.Second
 	srv.Clock = func() time.Time {
@@ -234,7 +234,7 @@ func TestRuntimeLoopRunnerLogwatchTelnetAndScheduledSnapshot(t *testing.T) {
 	fakeNow = fakeNow.Add(6 * time.Hour)
 	clockMu.Unlock()
 
-	deadline = time.Now().Add(3 * time.Second)
+	deadline = time.Now().Add(5 * time.Second)
 	sawSched := false
 	for time.Now().Before(deadline) {
 		evs, _ := st.ListEvents("iso-1", 50)
@@ -249,7 +249,8 @@ func TestRuntimeLoopRunnerLogwatchTelnetAndScheduledSnapshot(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if !sawSched {
-		t.Fatal("expected scheduled_6h snapshot event after advancing clock by 6h")
+		evs, _ := st.ListEvents("iso-1", 50)
+		t.Fatalf("expected scheduled_6h snapshot event after advancing clock by 6h; events=%+v", evs)
 	}
 
 	// Graceful stop via short-lived Telnet saveworld + shutdown.

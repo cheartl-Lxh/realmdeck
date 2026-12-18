@@ -402,29 +402,40 @@ func (s *Server) restartInstance(ctx context.Context, id string) (int, error) {
 	return s.startInstance(ctx, id, false)
 }
 
-func (s *Server) monitorInstance(ctx context.Context, id, instDir, saveRoot string) {
-	logPath := findLogPath(instDir)
-	watcher := sevendtd.NewLogWatcher(logPath, 60*time.Second)
-
-	logTick := time.NewTicker(s.logPollInterval())
-	guardTick := time.NewTicker(s.guardInterval())
-	snapTick := time.NewTicker(s.snapCheckInterval())
-	defer logTick.Stop()
-	defer guardTick.Stop()
-	defer snapTick.Stop()
-
+func runTicker(ctx context.Context, interval time.Duration, fn func()) {
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-logTick.C:
-			s.pollLogsOnce(id, watcher, saveRoot)
-		case <-guardTick.C:
-			s.evalGuardOnce(ctx, id, instDir)
-		case <-snapTick.C:
-			s.maybeScheduledSnapshot(ctx, id, instDir, saveRoot)
+		case <-tick.C:
+			fn()
 		}
 	}
+}
+
+func (s *Server) monitorInstance(ctx context.Context, id, instDir, saveRoot string) {
+	logPath := findLogPath(instDir)
+	watcher := sevendtd.NewLogWatcher(logPath, 60*time.Second)
+
+	// Run logwatch, guard, and scheduled snapshots on separate loops so a slow Telnet call
+	// cannot delay early-warning .7rg snapshots or starve scheduled 6h backups.
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		runTicker(ctx, s.logPollInterval(), func() { s.pollLogsOnce(id, watcher, saveRoot) })
+	}()
+	go func() {
+		defer wg.Done()
+		runTicker(ctx, s.guardInterval(), func() { s.evalGuardOnce(ctx, id, instDir) })
+	}()
+	go func() {
+		defer wg.Done()
+		runTicker(ctx, s.snapCheckInterval(), func() { s.maybeScheduledSnapshot(ctx, id, instDir, saveRoot) })
+	}()
+	wg.Wait()
 }
 
 func (s *Server) pollLogsOnce(id string, watcher *sevendtd.LogWatcher, saveRoot string) {
