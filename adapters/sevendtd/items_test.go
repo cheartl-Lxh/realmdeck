@@ -39,7 +39,7 @@ func TestBuildItemCatalogXPathExtendsAndIcons(t *testing.T) {
   <remove xpath="/items/item[@name='removedItem']"/>
 </configs>`
 	_ = os.WriteFile(filepath.Join(modsDir, "Z_CustomMod", "Config", "items.xml"), []byte(modPatch), 0o640)
-	_ = os.WriteFile(filepath.Join(modsDir, "Z_CustomMod", "Config", "Localization.txt"), []byte("Key,english,schinese\nmodBlade,Mod Blade,模组光剑\n"), 0o640)
+	_ = os.WriteFile(filepath.Join(modsDir, "Z_CustomMod", "Config", "Localization.csv"), []byte("Key,english,schinese\nmodBlade,Mod Blade,模组光剑\n"), 0o640)
 	_ = os.WriteFile(filepath.Join(modsDir, "Z_CustomMod", "ItemIcons", "bladeIcon.png"), []byte("mod-png"), 0o640)
 	_ = os.WriteFile(filepath.Join(modsDir, "Z_CustomMod", "ItemIcons", "baseIcon.png"), []byte("override-png"), 0o640)
 

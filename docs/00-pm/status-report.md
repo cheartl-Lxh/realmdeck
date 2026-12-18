@@ -88,4 +88,5 @@
 | 前端产物（gzip） | `34.47 kB` | `41.07 kB`（构建 `599ms`） | `+6.60 kB` |
 | Win / Linux 单文件（含前端） | `18,186,752` / `18,073,709` B | `19,687,424` / `19,540,279` B | `+1.43 MB` / `+1.40 MB` |
 
-- **待目标主机验证**：真实 SteamCMD `294420` 完整测试服（~18 GB）联调及连续 3 天无人工干预运行。
+- **远端实测闭环（`LAPTOP-S0O2OK3I`）**：已配置免密 SSH（微软官方签名 `OpenSSH-Win64-v10.4.0.0.msi`）；`3d80764` CI 双端全绿（Ubuntu `38s` / Win `1m49s`）；本机 4 项 UI 修补二次截图复测 4/4 PASS；真实 `7DaysToDieServer.exe`（`V 3.4.0 b10`，`15.83 GB` 只读复制隔离副本）全链路实测通过（TC-11/09/05/03/06/08，`Error sending to console server:` = `0`，线上 `PID 2236` 全程存活），并顺手修复 `Localization.csv`、`.csv` 白名单、Windows TCP/UDP 端口探测 4 处真实缺陷。
+- **待下轮收尾**：`mods/` ⇄ `UserDataFolder/Mods` 目录对齐、连续 3 天无人干预运行，以及确认是否清理远端隔离目录 `D:\realmdeck-iso-test`（`15.83 GB`）。

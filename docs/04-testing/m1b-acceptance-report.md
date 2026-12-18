@@ -2,7 +2,7 @@
 
 - **日期**：2026-12-18
 - **版本**：`0.4.0-m1b`
-- **阶段结论**：**M1b 核心功能、运行时闭环（`runner + logwatch + telnet + 6h 定时快照`）、隔离目录模拟服务端浏览器全流程点测均已完成并全绿**；真实 SteamCMD `294420` 完整下载（约 18 GB）与连续 3 天无人干预长跑验证仍待用户按需在目标主机执行，如实标注不虚报。
+- **阶段结论**：**M1b 核心功能、运行时闭环（`runner + logwatch + telnet + 6h 定时快照`）、本机浏览器全流程点测（含 4 项 UI 修复二次截图复测）以及远端测试机真实 `7DaysToDieServer.exe`（`V 3.4.0 b10`）隔离全链路实测均已通过**；仅剩远端 SteamCMD 公网自更新缓慢（~5 KB/s）改由只读复制本地原版程序替代，以及连续 3 天无人干预长跑与 `mods/` ⇄ `UserDataFolder/Mods` 对齐待后续推进。
 
 ## 一、新增与强化模块（`go vet ./... && go test -cover ./...`）
 
@@ -49,8 +49,27 @@
 | 前端产物（gzip） | `34.47 kB` | **`41.07 kB`**（HTML 0.33 + CSS 1.96 + JS 38.78 kB） | `+6.60 kB`（构建 `599ms`） |
 | Win / Linux 单文件（含前端） | `18,186,752` / `18,073,709` B | **`19,687,424` / `19,540,279` B** | `+1.43 MB` / `+1.40 MB` |
 
-## 四、未执行与后续待办
+## 四、远端测试机（`LAPTOP-S0O2OK3I`）真实 7dtd 3.4 隔离实测与抓出的 4 个真实 Bug
 
-- **未自动执行真实 SteamCMD `294420` 完整服务端拉取**（需约 18 GB 磁盘空间且易受网络波动影响；本轮使用独立目录 Mock `7DaysToDieServer.exe` 完成全链路联调）。
-- **已复测闭环**：4 项 UI/UX 样式与内联弹窗修补已通过二次浏览器截图复测（4/4 PASS、0 JS 错误）。
-- **待目标主机验证**：在另一台电脑（`LAPTOP-S0O2OK3I`）开启 SSH 后，拉取真实 SteamCMD `294420` 测试服并开展连续 3 天无人工干预稳定性观察。
+经官方签名 `OpenSSH-Win64-v10.4.0.0.msi` 配置免密 SSH（公钥写入 `administrators_authorized_keys`）后，在独立目录隔离实测（全程未触碰线上 `server26` `PID 2236`、原存档及计划任务）：
+
+- **SteamCMD 下载实测**：远端 `steamcmd.exe` 自更新仅约 `5 KB/s`（10 分钟停留在 `85%`，`27,884 / 32,707 KB`），已终止进程避免空耗，改用 `robocopy` 只读复制非运行中的 `server3.4` 干净原版程序文件（`15.83 GB` / `17,544` 文件，`1m30s`，排除 `Mods/`、`serverconfig.xml`、`logs/`、`output_log*.txt` 与存档；后续补齐原版 `Data/Worlds/Navezgane/main.ttw` 模板）。
+- **真实实测抓出并已修复的 Bug**：
+  1. `adapters/sevendtd/items.go`：7dtd 3.x 默认本地化文件为 `Localization.csv`（旧版为 `Localization.txt`），已改为按序同时加载 `.txt` 与 `.csv`；
+  2. `adapters/sevendtd/spec.go`：模组白名单补充 `.csv`，避免误拦包含 `Localization.csv` 的真实 3.x 模组；
+  3. `internal/ports/allocator.go`：`DefaultTCPProbe` 仅绑定 `127.0.0.1` 在 Windows 下无法检出监听 `0.0.0.0` 的线上服端口（`26900`/`8081`），已改为 `Dial` + 通配绑定 + 回环绑定三重探测，并去掉 `server.New` 对默认探针的覆盖；
+  4. `internal/ports/allocator.go`：`defaultUDPProbe` 在 Windows 下显式探测 `udp4` `0.0.0.0:port`，避免双栈 `:port` 漏判已占用的游戏 UDP `26900`–`26903`。
+- **真实 `7DaysToDieServer.exe`（`V 3.4.0 b10`）全链路结果**：
+  - **TC-11 自动避让线上端口**：自动分配 `TCP 26905 / UDP 26905–26908 / Telnet 8082`，完全避开线上 `PID 2236`（`26900`/`8081`）；
+  - **TC-09 模组安全校验**：穿越包 `../escape.xml` 返回 `400` 拦截；含 `Localization.csv` + XPath 补丁包返回 `201` 安装；
+  - **TC-05 真实物品目录**：解析 `2.16 MB` 原版 `items.xml` + `Localization.csv` + `5,261` 散图 + XPath 模组共 **`1,435`** 项；中文搜 `手枪` 与模组中文名均命中，散图返回 HTTP `200`；
+  - **TC-08 防崩溃死循环实证**：配置错误时连续崩溃 4 次自动触发 `crash_loop_stopped`（`exceeded 3 crashes within 2m0s`）；
+  - **TC-03 / TC-06 运行、Telnet 与热备**：无交互 SSH 下在隔离副本 `platform.cfg` 置空 `crossplatform=` 后成功拉起至 `running`（真实 RSS **`1,763 MB`**）→ 短连接 Telnet `lpi`（`count=0, err=''`）→ `saveworld`（`World saved`）→ `manual_hot` 快照（`1,958,798` B）→ `check-region`（`checked=0 bad=0`）→ 优雅停服 **`forced=false`**；日志中 **`Error sending to console server:` = `0`**、坏头告警 = `0`、线上 `PID 2236` 全程存活。
+
+## 五、未执行与后续待办
+
+- **已复测闭环**：4 项 UI/UX 样式与内联弹窗修补已通过二次浏览器截图复测（4/4 PASS、0 JS 错误）；远端测试机真实 `7DaysToDieServer.exe` 隔离全链路实测通过。
+- **已知待改进（下轮）**：
+  1. 7dtd 实际读取 `<serverDir>/Mods` 或 `<UserDataFolder>/Mods`，当前 RealmDeck 安装至 `<instDir>/mods/`，后续需补齐目录对齐/同步；
+  2. 远端 SSH 非交互令牌下 `wsl.exe` 报拒绝访问，本轮未在远端 WSL2 内重新跑 `0.4.0-m1b` Linux 冒烟（`3d80764` 已在 GitHub Actions `ubuntu-latest` CI `38s` 全绿）；
+  3. 远端隔离目录 `D:\realmdeck-iso-test`（约 `15.83 GB`）暂保留，待用户确认保留做 3 天无人干预长跑或清理。

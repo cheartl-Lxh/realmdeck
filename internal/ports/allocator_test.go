@@ -1,6 +1,7 @@
 package ports
 
 import (
+	"net"
 	"testing"
 
 	"github.com/cheartl-Lxh/realmdeck/internal/adapter"
@@ -33,5 +34,17 @@ func TestAllocateAvoidsExistingAndBusyPorts(t *testing.T) {
 	}
 	if second.GameTCP != 26905 || second.GameUDPStart != 26905 || second.GameUDPEnd != 26908 || second.TelnetTCP != 8083 {
 		t.Fatalf("unexpected second allocation: %+v", second)
+	}
+}
+
+func TestDefaultTCPProbeDetectsWildcardListener(t *testing.T) {
+	ln, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	port := ln.Addr().(*net.TCPAddr).Port
+	if DefaultTCPProbe(port) {
+		t.Fatalf("expected wildcard-bound port %d to be reported busy", port)
 	}
 }

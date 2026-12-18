@@ -52,7 +52,6 @@ func New(dataDir, bindAddr, version string, store *db.Store) *Server {
 		Version:  version,
 		Store:    store,
 		Auth:     auth.NewManager(24 * time.Hour),
-		Probe:    ports.DefaultTCPProbe,
 		Adapters: map[string]adapter.Adapter{
 			s7.Spec().ID: s7,
 		},

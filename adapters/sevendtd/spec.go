@@ -33,7 +33,7 @@ func (a *Adapter) Spec() adapter.Spec {
 		Mods: adapter.ModsSpec{
 			Dir:                "mods",
 			DisabledDir:        "mods_disabled",
-			AllowedExtensions:  []string{".dll", ".xml", ".txt", ".png", ".jpg", ".unity3d", ".json"},
+			AllowedExtensions:  []string{".dll", ".xml", ".txt", ".csv", ".png", ".jpg", ".unity3d", ".json"},
 			ClientSyncRequired: true,
 		},
 		Commands: []adapter.Command{

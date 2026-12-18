@@ -236,7 +236,13 @@ func itemNameFromSteps(steps []xpathStep) string {
 	return ""
 }
 
-// loadLocalization parses 7dtd CSV Localization.txt preferring schinese, then english.
+// loadLocalizationDir reads legacy Localization.txt and V2/V3 Localization.csv in order.
+func loadLocalizationDir(configDir string, dst map[string]string) {
+	loadLocalization(filepath.Join(configDir, "Localization.txt"), dst)
+	loadLocalization(filepath.Join(configDir, "Localization.csv"), dst)
+}
+
+// loadLocalization parses 7dtd CSV Localization.{txt,csv} preferring schinese, then english.
 func loadLocalization(path string, dst map[string]string) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -298,7 +304,7 @@ func BuildItemCatalog(serverDir, modsDir string) ([]CatalogItem, error) {
 	}
 
 	loc := map[string]string{}
-	loadLocalization(filepath.Join(serverDir, "Data", "Config", "Localization.txt"), loc)
+	loadLocalizationDir(filepath.Join(serverDir, "Data", "Config"), loc)
 
 	sources := map[string]string{}
 	modIcons := map[string]bool{}
@@ -314,7 +320,7 @@ func BuildItemCatalog(serverDir, modsDir string) ([]CatalogItem, error) {
 			continue
 		}
 		mDir := filepath.Join(modsDir, me.Name())
-		loadLocalization(filepath.Join(mDir, "Config", "Localization.txt"), loc)
+		loadLocalizationDir(filepath.Join(mDir, "Config"), loc)
 		for k := range scanLooseIcons(filepath.Join(mDir, "ItemIcons")) {
 			modIcons[k] = true
 		}
