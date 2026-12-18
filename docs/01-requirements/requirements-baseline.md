@@ -34,3 +34,5 @@
 | REQ-013 | 物品目录（XPath + `extends` + `Localization.txt` + 散图优先/图集回退）与刷取 | M1b | `adapters/sevendtd/items.go`, `internal/db` | TC-05 | 已实现并完成浏览器点测 |
 | REQ-014 | 玩家管理五层与可选 ServerKit 接入，离线直写强制快照+体检 | M1b | `internal/players`, `adapters/sevendtd/players.go` | TC-07 | 已实现并完成模拟联调（`82.2%`） |
 | REQ-015 | Linux Ubuntu 24.04 LTS（systemd）与 Windows 10/11 双平台可运行 | M1a | `.github/workflows/ci.yml`, `docs/05-deployment/` | TC-12 | 开发中 |
+| REQ-016 | 核心层通过 `internal/adapter` 可选能力接口调度生命周期/控制台/日志/玩家/物品/背包，新增游戏不改 `internal/server/` | M2 | `internal/adapter`, `internal/server`, `adapters/sevendtd/runtime.go` | UT-M2-E2E | 已实现（Mock 联调通过，生产代码 0 适配器导入） |
+| REQ-017 | 泰拉瑞亚 TShock 适配器（自动维护 `config.json` REST 端口与 token、token 脱敏、`.dll` 插件同步、日志监听、物品目录、玩家动作与热备/优雅停服） | M2 | `adapters/tshock`, `web/src` | UT-TSHOCK, UT-M2-E2E | 已实现待实机 TShock 复验 |

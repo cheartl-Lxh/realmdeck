@@ -90,4 +90,23 @@
 
 - **远端实测闭环（`LAPTOP-S0O2OK3I`）**：已配置免密 SSH（微软官方签名 `OpenSSH-Win64-v10.4.0.0.msi`）；`3d80764` / `7d76b86` CI 双端全绿；本机 4 项 UI 修补二次截图复测 4/4 PASS；真实 `7DaysToDieServer.exe`（`V 3.4.0 b10`）全链路实测通过（TC-11/09/05/03/06/08，`Error sending to console server:` = `0`，线上 `PID 2236` 全程存活），修复 `Localization.csv`、`.csv` 白名单、Windows TCP/UDP 端口探测与 `mods/` → `server/Mods/` 启服前自动同步（验证 `mods_synced` 与游戏 `[MODS]` 识别加载）；代理后 SteamCMD 自更新升至 `~140 KB/s`。
 - **清理完成**：已停止本机演示进程并删除 `testdata/local/iso-m1b` 与远端 `D:\realmdeck-iso-test`（`D:` 恢复 `63.55 GB` 可用），`sshd` 保持 `Running`。
-- **当前阶段与下一步**：**M1a 完成，M1b 功能与实机联调完成（待 3 天无人干预长跑验证正式结项）**；已补齐 `ModInfo.xml` 缺失 `DisplayName` 前置告警、更新 [risk-register.md](risk-register.md) 并沉淀 [m1b-soak-checklist.md](../04-testing/m1b-soak-checklist.md)。新会话可直接先读本报告与 `m1b-soak-checklist.md`，按需推进 ① 3 天无人干预长跑 / 可选 ServerKit 联调，或 ② **M1.5 / M2（泰拉瑞亚 TShock 适配器）**。
+- **当前阶段与下一步**：**M1a 完成，M1b 功能与实机联调完成（待 3 天无人干预长跑验证正式结项）**；已补齐 `ModInfo.xml` 缺失 `DisplayName` 前置告警、更新 [risk-register.md](risk-register.md) 并沉淀 [m1b-soak-checklist.md](../04-testing/m1b-soak-checklist.md)。
+
+### 迭代 6：M2 核心解耦与泰拉瑞亚 TShock 适配器（已完成，待实机 TShock 复验）
+
+- **交付模块**：
+  - 核心解耦：`internal/adapter/adapter.go`（新增 `CommandResolver`、`PreStartPreparer`、`ConsoleController`、`LogMonitor`、`PlayerController`、`ItemCatalogProvider`、`InventoryProvider` 等可选能力接口与 `ModEventTypes`）；迁移 `adapters/sevendtd/runtime.go`（包覆盖率 `57.0%`）；彻底移除 `internal/server/` 生产代码对具体游戏适配器的导入（`internal/server` `58.6%`）；
+  - 新增适配器：`adapters/tshock/{spec,config,rest,logwatch,items,runtime}.go` + `tshock_test.go`（`64.3%`）及多游戏联调测试 `internal/server/tshock_integration_test.go`；
+  - 前端与入口：`cmd/realmdeck/main.go` 升级至 `0.5.0-m2` 并注册 `7dtd` + `tshock`；`web/src/{App.vue,components/InstanceOps.vue}` 动态拉取 `/api/adapters`、适配无 UDP 端口展示、`REST` 端口与 `group`/`mute`/`ban` 能力按钮。
+- **验证证据**：`pnpm build`（`vue-tsc --noEmit && vite build`）`598ms` 通过；`go vet ./...` 0 告警；`go test -cover ./...` 全绿（15 个测试包全通过）；Windows/Linux `-tags embed_ui` 交叉编译通过；详报见 [m2-tshock-acceptance-report.md](../04-testing/m2-tshock-acceptance-report.md)。
+- **量化前后对比（迭代 5 / M1b → 迭代 6 / M2）**：
+
+| 指标 | 迭代 5（M1b） | 迭代 6（M2） | 变化 |
+| :--- | :--- | :--- | :--- |
+| Go 文件 / 行数 / 字节 | `50` / `7,629` / `228,412` B | **`59` / `8,944` / `296,333` B** | `+9` / `+1,315` / `+67,921` B |
+| 全绿测试包数 | `14` | **`15`** | `+1`（`adapters/tshock 64.3%`） |
+| `internal/` 生产代码依赖具体适配器 | `3` 个文件 | **`0` 个文件** | 编译期强制边界 |
+| 前端产物（gzip） | `41.07 kB` | **`41.29 kB`**（HTML 0.33 + CSS 1.96 + JS 39.00 kB） | `+0.22 kB` |
+| Win / Linux 单文件（含前端） | `19,687,424` / `19,540,279` B | **`19,848,704` / `19,705,532` B** | `+161 KB` / `+165 KB` |
+
+- **当前阶段与下一步**：并行等待 M1b 3 天无人干预长跑准出（见 [m1b-soak-checklist.md](../04-testing/m1b-soak-checklist.md)）；后续可按需 ① 用真实 TShock 5.x 服务端做隔离实机冒烟（验证 `TShock.Server` REST/插件加载/世界创建），② 启动 **M1.5**（七日杀移除物品/离线背包等）或 **M3**（Minecraft Java/基岩适配器，验证直接新增适配器不改 `internal/server/`）。

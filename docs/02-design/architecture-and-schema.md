@@ -14,8 +14,9 @@ internal/
   space/                  # 磁盘占用与低空间拒启（后续迭代）
   server/                 # net/http API 与 embed.FS 静态资源（后续迭代）
 adapters/
-  sevendtd/               # 七日杀实现：region.go / logwatch.go / telnet.go（后续补 installer/items）
-web/                      # Vue 3 + TypeScript + Vite 前端（后续迭代）
+  sevendtd/               # 七日杀实现：spec/runtime/region/logwatch/telnet/steamcmd/items/players
+  tshock/                 # 泰拉瑞亚 TShock 实现：spec/config/rest/logwatch/items/runtime
+web/                      # Vue 3 + TypeScript + Vite 前端（动态读取 /api/adapters）
 docs/                     # 按阶段分类的项目管理与技术文档（00-pm .. 06-archive）
 testdata/local/           # .gitignore 忽略的本机/脱敏实机样本
 ```
@@ -79,7 +80,9 @@ mods: []                         # {name, version, enabled, source_file, sha256}
   - `realmdeck --data-dir <dir> status`：输出 DB、实例数、中断任务数、待检查状态；
   - `realmdeck --data-dir <dir> check-region <region-dir> [--repair --early-dir <dir> --quarantine-dir <dir>]`：离线/启服前体检 `.7rg` 文件头与索引表，按需隔离 `error_backup_*` 并执行「预警快照还原 → L1 修复」（默认只读 dry-run）；
   - `realmdeck --data-dir <dir> serve [--listen 127.0.0.1:18080] [--allow-lan]`：未显式传 `--allow-lan` 时强制拒绝非 loopback 监听地址。
-- **最小健康探针**：`GET /api/health` → `{"status":"ok","version":"0.4.0-m1b","bind":"127.0.0.1:18080"}`。
+- **最小健康探针**：`GET /api/health` → `{"status":"ok","version":"0.5.0-m2","bind":"127.0.0.1:18080"}`。
+- **适配器可选运行时接口（`internal/adapter`）**：`internal/server` 生产代码不导入任何具体适配器，由 `cmd/realmdeck` 通过 `server.New(..., adapters...)` 显式注入；可选能力接口包括 `CommandResolver`、`PreStartPreparer`、`ConsoleController`、`LogMonitor`、`PlayerController`、`ItemCatalogProvider`、`InventoryProvider`，另于 `ModsSpec` 声明 `mod_event_types`。
+- **TShock 端口映射**：复用 `ports.game_tcp`（默认 `7777`，步长 `1`）与 `ports.web_dashboard_tcp`（作为 TShock REST API 端口，默认 `7878`，步长 `1`），无需改动 `instance.yaml` 或 `state.db` Schema。
 - **M1b 运行时与管理 API**（均需会话鉴权，高危操作强校验 `confirm=true` 并写 `audit_log`）：
   - 生命周期与事件：`POST /api/instances/{id}/{start|stop|restart}`、`GET /api/instances/{id}/runtime`、`GET /api/instances/{id}/events`、`GET /api/events`；
   - 指令模板：`GET /api/instances/{id}/commands`、`POST /api/instances/{id}/commands/exec`；
