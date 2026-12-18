@@ -17,9 +17,10 @@ import (
 	"github.com/cheartl-Lxh/realmdeck/adapters/sevendtd"
 	"github.com/cheartl-Lxh/realmdeck/internal/db"
 	"github.com/cheartl-Lxh/realmdeck/internal/server"
+	"github.com/cheartl-Lxh/realmdeck/web"
 )
 
-const version = "0.2.0-m1a"
+const version = "0.3.0-m1a"
 
 func main() {
 	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
@@ -219,6 +220,7 @@ func cmdServe(dataDir string, args []string, stdout io.Writer) error {
 	}
 	_, _ = fmt.Fprintf(stdout, "RealmDeck %s listening on http://%s\n", version, *listen)
 	api := server.New(dataDir, *listen, version, st)
+	api.UIFS = web.DistFS()
 	srv := &http.Server{
 		Addr:              *listen,
 		Handler:           api.Handler(),

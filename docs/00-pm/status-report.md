@@ -46,3 +46,17 @@
 | Windows / Linux 体积 | `16.0 MB` / `15.9 MB` | `16.8 MB` / `16.8 MB` | `+0.9 MB` |
 
 - **下一步（迭代 3）**：`internal/space` 低空间拒启、Vue 3 + TypeScript + Vite 前端骨架与 `embed.FS` 内嵌打包、快照/回滚与守护管理 HTTP API。
+
+### 迭代 3：空间管理、完整快照/回滚 API 与内嵌 Vue 3 控制台（已完成）
+
+- **交付模块**：`internal/space/{space,free_windows,free_unix}`、`internal/server/server_ops.go`、`web/`（Vue 3.5 + Vite 6 + TS，原生 `<dialog>`、响应式表格、`light-dark()` 主题与 `embed_ui` 构建标签）、更新 `.github/workflows/ci.yml`（pnpm 12 + Node 22 + `-tags embed_ui`）、修复 `internal/auth/auth_test.go` CI 20ms 抖动；详报见 [m1a-iter3-test-report.md](../04-testing/m1a-iter3-test-report.md)。
+- **实机验证**：Ubuntu 24.04 WSL2（`lxh`）启动单文件 `realmdeck-linux-amd64` 实测 `/api/health` 200、`/` 返回内嵌 SPA、未鉴权 `/api/space` 返回 401。
+- **量化前后对比**：
+
+| 指标 | 迭代 2 | 迭代 3 | 变化 |
+| :--- | :--- | :--- | :--- |
+| Go 文件 / 行数 / 字节 | `24` / `3,119` / `91,132` B | `31` / `3,696` / `109,042` B | `+7` / `+577` / `+17,910` B |
+| 前端产物（gzip） | — | `34.47 kB`（HTML 0.33 + CSS 1.57 + JS 32.57 kB） | 首次构建（592ms） |
+| Win / Linux 单文件（含前端） | `16.8 MB` / `16.8 MB` | `17.3 MB` / `17.2 MB` | `+0.5 MB` |
+
+- **下一步（迭代 4 / M1a 收口）**：SteamCMD 安装器与进程托管（启停/日志流/崩溃与内存阈值守护/定时 6h 快照）、`systemd` unit 模板与 Windows 启动脚本、M1a 端到端验收报告。

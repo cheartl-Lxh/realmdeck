@@ -28,7 +28,7 @@
 | REQ-007 | 多实例自动分配无冲突端口（TCP `26900` / UDP `26900–26903` / Telnet `8081`） | M1a | `internal/ports`, `internal/server` | TC-11 | 已实现（UT 与双开 API 测试通过） |
 | REQ-008 | 默认每 6 小时备份 `Saves/` 下全部世界；回滚前生成 `prerollback_*`；校验同盘风险 | M1a | `internal/backup` | TC-03 | 核心已实现（UT + ZipSlip 防护通过，待接定时调度） |
 | REQ-009 | 崩溃重启 + 内存阈值/定时重启（有人阻断、无人执行；在线查询失败降级人工确认） | M1a | `internal/guard` | TC-04, TC-08 | 决策引擎已实现（UT `87.5%`，待接进程托管） |
-| REQ-010 | 低磁盘空间拒绝启动并提示可清理项 + 杀毒白名单提示 | M1a | `internal/space`, `web` | TC-10 | 待开发 |
+| REQ-010 | 低磁盘空间拒绝启动并提示可清理项 + 杀毒白名单提示 | M1a | `internal/space`, `web` | TC-10 | 核心与 UI 已实现（UT `77.4%`） |
 | REQ-011 | 模组上传安全校验（路径穿越/压缩炸弹/扩展名白名单），禁用移至 `mods_disabled/`，不误删无 `ModInfo.xml` 配置覆盖目录，导出客户端清单 | M1b | `internal/mods` | TC-09 | 待开发 |
 | REQ-012 | 指令模板表单执行与审计 | M1b | `internal/commands` | TC-06 | 待开发 |
 | REQ-013 | 物品目录（XPath + `extends` + `Localization.txt` + 散图优先/图集回退）与刷取 | M1b | `adapters/sevendtd/items` | TC-05 | 待开发 |

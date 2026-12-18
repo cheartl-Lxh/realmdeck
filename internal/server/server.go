@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,7 @@ type Server struct {
 	Auth     *auth.Manager
 	Probe    ports.ProbeFunc
 	Adapters map[string]adapter.Adapter
+	UIFS     fs.FS
 }
 
 func New(dataDir, bindAddr, version string, store *db.Store) *Server {
@@ -50,10 +52,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/auth/me", s.requireAuth(s.handleMe))
 	mux.HandleFunc("GET /api/status", s.requireAuth(s.handleStatus))
+	mux.HandleFunc("GET /api/space", s.requireAuth(s.handleSpace))
 	mux.HandleFunc("GET /api/adapters", s.requireAuth(s.handleAdapters))
 	mux.HandleFunc("GET /api/instances", s.requireAuth(s.handleListInstances))
 	mux.HandleFunc("POST /api/instances", s.requireAuth(s.handleCreateInstance))
+	mux.HandleFunc("GET /api/instances/{id}", s.requireAuth(s.handleGetInstance))
+	mux.HandleFunc("PUT /api/instances/{id}", s.requireAuth(s.handleUpdateInstance))
+	mux.HandleFunc("GET /api/instances/{id}/snapshots", s.requireAuth(s.handleListSnapshots))
+	mux.HandleFunc("POST /api/instances/{id}/snapshots", s.requireAuth(s.handleCreateSnapshot))
+	mux.HandleFunc("POST /api/instances/{id}/rollback", s.requireAuth(s.handleRollback))
 	mux.HandleFunc("GET /api/audit", s.requireAuth(s.handleListAudit))
+	if s.UIFS != nil {
+		mux.Handle("/", spaHandler(s.UIFS))
+	}
 	return mux
 }
 

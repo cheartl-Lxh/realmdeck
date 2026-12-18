@@ -19,6 +19,19 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Build web UI
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
       - run: go vet ./...
       - run: go test -cover ./...
-      - run: go build -o realmdeck-check ./cmd/realmdeck
+      - run: go build -tags embed_ui -o realmdeck-check ./cmd/realmdeck

@@ -8,7 +8,7 @@ import (
 )
 
 func TestSessionLifecycleAndExpiry(t *testing.T) {
-	mgr := NewManager(20 * time.Millisecond)
+	mgr := NewManager(5 * time.Second)
 	tok, exp, err := mgr.Create("admin", "admin")
 	if err != nil || tok == "" {
 		t.Fatalf("Create failed: err=%v tok=%q", err, tok)
@@ -34,9 +34,10 @@ func TestSessionLifecycleAndExpiry(t *testing.T) {
 		t.Fatal("deleted session should be invalid")
 	}
 
-	tok2, _, _ := mgr.Create("admin", "admin")
-	time.Sleep(30 * time.Millisecond)
-	if _, ok := mgr.Get(tok2); ok {
+	shortMgr := NewManager(25 * time.Millisecond)
+	tok2, _, _ := shortMgr.Create("admin", "admin")
+	time.Sleep(60 * time.Millisecond)
+	if _, ok := shortMgr.Get(tok2); ok {
 		t.Fatal("expired session should be rejected")
 	}
 }
