@@ -24,12 +24,18 @@ web/.vite/
 
 # Local runtime data & SQLite
 /data/
+/testdata/local/
 *.db
 *.db-wal
 *.db-shm
 *.sqlite
 *.sqlite3
 *.log
+*.7rg
+*.ttp
+*.ttw
+*.early.bak
+*.broken.bak
 /logs/
 /backups/
 /instances/

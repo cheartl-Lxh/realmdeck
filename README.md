@@ -39,13 +39,19 @@ RealmDeck 把这些经验固化为开箱即用的工具：**单个可执行程�
 - **M3**：Minecraft（Java 版、基岩版）适配器。
 - **M4**：完整安装包、服务注册自动化、自动更新与可选 Docker 控制面。
 
-## 文档
+## 文档导航（按项目管理阶段分类）
 
-- 当前设计方案：[docs/design-v1.5.md](docs/design-v1.5.md)
+- 项目管理与监控（计划 / 风险 / 变更 / 度量）：[docs/00-pm/](docs/00-pm/project-management-plan.md)
+- 启动与需求基线（WBS / RTM）：[docs/01-requirements/requirements-baseline.md](docs/01-requirements/requirements-baseline.md)
+- 规划与设计（V1.6 主方案 / 架构与 Schema）：[docs/02-design/design-v1.6.md](docs/02-design/design-v1.6.md)、[architecture-and-schema.md](docs/02-design/architecture-and-schema.md)
+- 执行与开发规范：[docs/03-development/coding-conventions.md](docs/03-development/coding-conventions.md)
+- 验证与测试计划：[docs/04-testing/m1a-test-plan.md](docs/04-testing/m1a-test-plan.md)
+- 部署与环境记录：[docs/05-deployment/ubuntu-wsl-env-setup.md](docs/05-deployment/ubuntu-wsl-env-setup.md)
+- 归档（历史基线）：[docs/06-archive/design-v1.5.md](docs/06-archive/design-v1.5.md)
 
 ## 状态
 
-设计定稿阶段（V1.5），尚未开始功能编码。
+已进入 **M1a 迭代 1**（工程骨架与七日杀核心校验/哨兵/短连接 Telnet）。
 
 ## License
 
