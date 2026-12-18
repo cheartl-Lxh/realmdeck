@@ -16,7 +16,7 @@
 
 ## 二、产品形态、部署与安全
 
-- **形态**：Go 1.23+ 单二进制 + `embed.FS` 内嵌 Vue 3 / TS / Vite；后台守护服务与 Windows 托盘入口进程分离。
+- **形态**：Go 1.26+ 单二进制 + `embed.FS` 内嵌 Vue 3 / TS / Vite；后台守护服务与 Windows 托盘入口进程分离。
 - **部署矩阵**：A（Win 10/11 可执行文件+脚本/托盘）、B（Win Server 2016+ 安装包/服务）、C（Ubuntu 22.04/24.04 LTS & Debian 12 systemd 优先、无 systemd 退化）、C1（Linux Docker v1.x 可选）。
 - **认证与网络红线**：
   - 默认**仅监听 `127.0.0.1`**，设置页“仅本机访问”开关默认开启；关闭后才监听内网/指定网卡并弹风险提示；
@@ -45,7 +45,7 @@
 ## 三、架构与技术栈
 
 - **7 层职责**：控制层、实例层、守护层、存档层、空间层、适配层、指令层。
-- **选型**：Go（1.23+）+ Vue 3 / TypeScript / Vite（`embed.FS`）+ `modernc.org/sqlite`（纯 Go 免 CGO，WAL）+ `gopkg.in/yaml.v3` + `golang.org/x/crypto`（`bcrypt`）。适配器采用 **Go 内建接口 + 声明式 YAML**，零外部脚本环境依赖。
+- **选型**：Go（1.26+）+ Vue 3 / TypeScript / Vite（`embed.FS`）+ `modernc.org/sqlite`（纯 Go 免 CGO，WAL）+ `gopkg.in/yaml.v3` + `golang.org/x/crypto`（`bcrypt`）。适配器采用 **Go 内建接口 + 声明式 YAML**，零外部脚本环境依赖。
 - **配置源防双写**：`instance.yaml` 是配置唯一权威源；`state.db` 的 `instance` / `mod` 表配置列仅作从 YAML 重建的只读查询索引，绝不反向回写。
 - **适配器核心规范**：保留 `id/name/install/version/server_dir/config/ports/lifecycle/players/admin/saves/mods/commands/items/console/runtimes`，其中：
   - `ports` 含协议、默认端口、多实例偏移步长与 TCP 探测；

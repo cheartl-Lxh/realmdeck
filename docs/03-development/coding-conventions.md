@@ -2,7 +2,7 @@
 
 ## 一、Go 代码规范
 
-- 目标版本：`go 1.23`（兼容本机 `go1.27.5` 与 CI），保持零 CGO（`CGO_ENABLED=0` 可交叉编译 Windows / Linux）。
+- 目标版本：`go 1.26`（因 `modernc.org/sqlite v1.64.0` 要求；本机 `go1.27.5` 与 CI 保持一致），保持零 CGO（`CGO_ENABLED=0` 可交叉编译 Windows / Linux）。
 - 依赖克制：仅引入必要依赖（`gopkg.in/yaml.v3`、`modernc.org/sqlite`、`golang.org/x/crypto`），能用标准库解决的不引第三方包。
 - 错误处理：所有 I/O、数据库、协议调用必须返回带上下文的错误（`fmt.Errorf("...: %w", err)`），禁止静默吞错。
 - 文件与路径：统一使用 `filepath.Join` / `filepath.Clean`，禁止硬编码 `\` 或 `/` 分隔符；归档解压必须校验路径不越界。

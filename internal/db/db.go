@@ -1,0 +1,322 @@
+package db
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/cheartl-Lxh/realmdeck/internal/config"
+)
+
+const schemaSQL = `
+CREATE TABLE IF NOT EXISTS instance (
+	id TEXT PRIMARY KEY,
+	display_name TEXT NOT NULL DEFAULT '',
+	game TEXT NOT NULL,
+	version TEXT NOT NULL DEFAULT '',
+	server_dir TEXT NOT NULL DEFAULT '',
+	save_dir TEXT NOT NULL DEFAULT '',
+	game_world TEXT NOT NULL DEFAULT '',
+	game_name TEXT NOT NULL DEFAULT '',
+	ports_json TEXT NOT NULL DEFAULT '{}',
+	status TEXT NOT NULL DEFAULT 'stopped',
+	pid INTEGER NOT NULL DEFAULT 0,
+	updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS snapshot (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	instance_id TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	path TEXT NOT NULL,
+	size_bytes INTEGER NOT NULL,
+	trigger_reason TEXT NOT NULL,
+	mod_manifest_hash TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS mod (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	instance_id TEXT NOT NULL,
+	name TEXT NOT NULL,
+	version TEXT NOT NULL DEFAULT '',
+	enabled INTEGER NOT NULL DEFAULT 1,
+	source_file TEXT NOT NULL DEFAULT '',
+	sha256 TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS job (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	instance_id TEXT NOT NULL DEFAULT '',
+	job_type TEXT NOT NULL,
+	status TEXT NOT NULL,
+	progress INTEGER NOT NULL DEFAULT 0,
+	error_msg TEXT NOT NULL DEFAULT '',
+	started_at TEXT NOT NULL,
+	finished_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS event (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	instance_id TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	event_type TEXT NOT NULL,
+	message TEXT NOT NULL,
+	actor TEXT NOT NULL DEFAULT 'system',
+	role TEXT NOT NULL DEFAULT 'system',
+	result TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	created_at TEXT NOT NULL,
+	actor TEXT NOT NULL,
+	role TEXT NOT NULL,
+	action TEXT NOT NULL,
+	target TEXT NOT NULL,
+	params_summary TEXT NOT NULL DEFAULT '',
+	result TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	username TEXT NOT NULL UNIQUE,
+	password_hash TEXT NOT NULL,
+	role TEXT NOT NULL DEFAULT 'admin',
+	created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS item_catalog (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	instance_id TEXT NOT NULL,
+	item_id TEXT NOT NULL,
+	display_name TEXT NOT NULL DEFAULT '',
+	icon_path TEXT NOT NULL DEFAULT '',
+	mod_source TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL
+);
+`
+
+type Store struct {
+	sql *sql.DB
+}
+
+type AuditEntry struct {
+	ID            int64
+	CreatedAt     string
+	Actor         string
+	Role          string
+	Action        string
+	Target        string
+	ParamsSummary string
+	Result        string
+}
+
+type StatusSummary struct {
+	InstanceCount   int
+	UserCount       int
+	InterruptedJobs int
+	AuditCount      int
+}
+
+func Open(path string) (*Store, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return nil, fmt.Errorf("mkdir db dir: %w", err)
+	}
+	conn, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
+	}
+	// Single writer avoids SQLITE_BUSY storms on embedded local state.db.
+	conn.SetMaxOpenConns(1)
+
+	for _, pragma := range []string{
+		"PRAGMA journal_mode=WAL;",
+		"PRAGMA foreign_keys=ON;",
+		"PRAGMA busy_timeout=5000;",
+	} {
+		if _, err := conn.Exec(pragma); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("exec %s: %w", pragma, err)
+		}
+	}
+	if _, err := conn.Exec(schemaSQL); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("migrate schema: %w", err)
+	}
+	return &Store{sql: conn}, nil
+}
+
+func (s *Store) Close() error {
+	return s.sql.Close()
+}
+
+func (s *Store) JournalMode() (string, error) {
+	var mode string
+	err := s.sql.QueryRow("PRAGMA journal_mode;").Scan(&mode)
+	return mode, err
+}
+
+// SyncInstanceIndex refreshes read-only config columns from instance.yaml without overwriting runtime status/pid.
+func (s *Store) SyncInstanceIndex(inst *config.Instance) error {
+	if err := inst.Validate(); err != nil {
+		return err
+	}
+	portsJSON, err := json.Marshal(inst.Ports)
+	if err != nil {
+		return fmt.Errorf("marshal ports: %w", err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	tx, err := s.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	_, err = tx.Exec(`
+		INSERT INTO instance (id, display_name, game, version, server_dir, save_dir, game_world, game_name, ports_json, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			display_name = excluded.display_name,
+			game = excluded.game,
+			version = excluded.version,
+			server_dir = excluded.server_dir,
+			save_dir = excluded.save_dir,
+			game_world = excluded.game_world,
+			game_name = excluded.game_name,
+			ports_json = excluded.ports_json,
+			updated_at = excluded.updated_at
+	`, inst.ID, inst.DisplayName, inst.Game, inst.Version, inst.ServerDir, inst.SaveDir, inst.GameWorld, inst.GameName, string(portsJSON), now)
+	if err != nil {
+		return fmt.Errorf("upsert instance index %s: %w", inst.ID, err)
+	}
+
+	if _, err := tx.Exec("DELETE FROM mod WHERE instance_id = ?", inst.ID); err != nil {
+		return fmt.Errorf("clear mod index %s: %w", inst.ID, err)
+	}
+	for _, m := range inst.Mods {
+		enabled := 0
+		if m.Enabled {
+			enabled = 1
+		}
+		if _, err := tx.Exec(`
+			INSERT INTO mod (instance_id, name, version, enabled, source_file, sha256)
+			VALUES (?, ?, ?, ?, ?, ?)
+		`, inst.ID, m.Name, m.Version, enabled, m.SourceFile, m.SHA256); err != nil {
+			return fmt.Errorf("insert mod index %s: %w", m.Name, err)
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) SetInstanceRuntime(id, status string, pid int) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := s.sql.Exec(`UPDATE instance SET status = ?, pid = ?, updated_at = ? WHERE id = ?`, status, pid, now, id)
+	return err
+}
+
+func (s *Store) GetInstanceStatus(id string) (string, int, error) {
+	var status string
+	var pid int
+	err := s.sql.QueryRow(`SELECT status, pid FROM instance WHERE id = ?`, id).Scan(&status, &pid)
+	return status, pid, err
+}
+
+func (s *Store) StartJob(instanceID, jobType string) (int64, error) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	res, err := s.sql.Exec(`
+		INSERT INTO job (instance_id, job_type, status, progress, started_at)
+		VALUES (?, ?, 'running', 0, ?)
+	`, instanceID, jobType, now)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (s *Store) RecoverInterruptedJobs() (int64, error) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	res, err := s.sql.Exec(`
+		UPDATE job SET status = 'interrupted', error_msg = 'process restarted while running', finished_at = ?
+		WHERE status = 'running'
+	`, now)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func (s *Store) AppendAudit(e AuditEntry) error {
+	if e.CreatedAt == "" {
+		e.CreatedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	_, err := s.sql.Exec(`
+		INSERT INTO audit_log (created_at, actor, role, action, target, params_summary, result)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, e.CreatedAt, e.Actor, e.Role, e.Action, e.Target, e.ParamsSummary, e.Result)
+	return err
+}
+
+func (s *Store) ListAudit(limit int) ([]AuditEntry, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.sql.Query(`
+		SELECT id, created_at, actor, role, action, target, params_summary, result
+		FROM audit_log ORDER BY id DESC LIMIT ?
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []AuditEntry
+	for rows.Next() {
+		var e AuditEntry
+		if err := rows.Scan(&e.ID, &e.CreatedAt, &e.Actor, &e.Role, &e.Action, &e.Target, &e.ParamsSummary, &e.Result); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpsertUser(username, passwordHash, role string) error {
+	if username == "" || passwordHash == "" {
+		return fmt.Errorf("username and password hash are required")
+	}
+	if role == "" {
+		role = "admin"
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err := s.sql.Exec(`
+		INSERT INTO user (username, password_hash, role, created_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(username) DO UPDATE SET
+			password_hash = excluded.password_hash,
+			role = excluded.role
+	`, username, passwordHash, role, now)
+	return err
+}
+
+func (s *Store) Summary() (StatusSummary, error) {
+	var sum StatusSummary
+	if err := s.sql.QueryRow("SELECT COUNT(*) FROM instance").Scan(&sum.InstanceCount); err != nil {
+		return sum, err
+	}
+	if err := s.sql.QueryRow("SELECT COUNT(*) FROM user").Scan(&sum.UserCount); err != nil {
+		return sum, err
+	}
+	if err := s.sql.QueryRow("SELECT COUNT(*) FROM job WHERE status = 'interrupted'").Scan(&sum.InterruptedJobs); err != nil {
+		return sum, err
+	}
+	if err := s.sql.QueryRow("SELECT COUNT(*) FROM audit_log").Scan(&sum.AuditCount); err != nil {
+		return sum, err
+	}
+	return sum, nil
+}

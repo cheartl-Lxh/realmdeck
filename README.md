@@ -24,7 +24,7 @@ RealmDeck 把这些经验固化为开箱即用的工具：**单个可执行程�
 
 | 层级 | 选型 | 原因 |
 | :--- | :--- | :--- |
-| 后端核心 | Go（1.23+） | 原生交叉编译单可执行文件（Win/Linux）、低内存占用、进程/网络/压缩/XML 生态成熟 |
+| 后端核心 | Go（1.26+） | 原生交叉编译单可执行文件（Win/Linux）、低内存占用、进程/网络/压缩/XML 生态成熟 |
 | 前端界面 | Vue 3 + TypeScript + Vite（`embed.FS` 内嵌） | 表格与表单开发效率高，构建产物打进单个二进制 |
 | 本地数据库 | SQLite（`modernc.org/sqlite`，纯 Go 免 CGO）+ WAL | 跨平台交叉编译无需 gcc/MinGW，零运维 |
 | 适配器机制 | 声明式 YAML + Go 内建适配器接口 | 干净主机无需预装 Python/Bash/PowerShell，安全可控 |

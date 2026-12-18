@@ -19,12 +19,12 @@
 
 | 需求编号 | 需求描述 | 阶段 | 对应模块/文档 | 验收用例 | 当前状态 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| REQ-001 | `instance.yaml` 唯一配置源，改配置检测 `GameWorld`/`GameName` 变更 | M1a | `internal/config` | TC-02, UT-CFG | 开发中 |
-| REQ-002 | `state.db`（WAL）存运行时状态、只读索引、`job` 与 `audit_log` | M1a | `internal/db` | TC-06, UT-DB | 开发中 |
-| REQ-003 | 单管理员登录，默认仅监听 `127.0.0.1`，无桌面 Linux 支持 `init-admin` / SSH 转发 | M1a | `cmd/realmdeck`, `internal/auth` | TC-12, UT-CLI | 开发中 |
-| REQ-004 | `.7rg` 字节级校验（`37 72 67 01`、4096 偏移索引、`ttc\x00`），预警快照优先 → L1 修复，隔离 `error_backup_*`，**绝不自动删区域** | M1a | `adapters/sevendtd/region.go` | TC-01, UT-7RG | 开发中 |
-| REQ-005 | 日志哨兵增量扫描 `Sector offset < 3` / `Incorrect region file header`（60s 去重共享读快照）、`FELLTHROUGHWORLD` 仅记录报告、`Failed initializing ModAPI` 与 `Mod with same name` 告警、`createWorld() done`/`StartGame done` 就绪探测 | M1a | `adapters/sevendtd/logwatch.go` | TC-01, UT-LOG | 开发中 |
-| REQ-006 | 七日杀 Telnet 按需短连接执行 `saveworld`/`lpi`/`shutdown`，防关服日志死循环 | M1a | `adapters/sevendtd/telnet.go` | TC-03, UT-TEL | 开发中 |
+| REQ-001 | `instance.yaml` 唯一配置源，改配置检测 `GameWorld`/`GameName` 变更 | M1a | `internal/config` | TC-02, UT-CFG | 核心已实现（UT 通过） |
+| REQ-002 | `state.db`（WAL）存运行时状态、只读索引、`job` 与 `audit_log` | M1a | `internal/db` | TC-06, UT-DB | 核心已实现（UT 通过） |
+| REQ-003 | 单管理员登录，默认仅监听 `127.0.0.1`，无桌面 Linux 支持 `init-admin` / SSH 转发 | M1a | `cmd/realmdeck`, `internal/auth` | TC-12, UT-CLI | CLI 与监听守卫已实现（会话待迭代 2） |
+| REQ-004 | `.7rg` 字节级校验（`37 72 67 01`、4096 偏移索引、`ttc\x00`），预警快照优先 → L1 修复，隔离 `error_backup_*`，**绝不自动删区域** | M1a | `adapters/sevendtd/region.go` | TC-01, UT-7RG | 核心已实现（UT 通过，待实样验证） |
+| REQ-005 | 日志哨兵增量扫描 `Sector offset < 3` / `Incorrect region file header`（60s 去重共享读快照）、`FELLTHROUGHWORLD` 仅记录报告、`Failed initializing ModAPI` 与 `Mod with same name` 告警、`createWorld() done`/`StartGame done` 就绪探测 | M1a | `adapters/sevendtd/logwatch.go` | TC-01, UT-LOG | 解析与去重已实现（共享读拷贝线程待接入） |
+| REQ-006 | 七日杀 Telnet 按需短连接执行 `saveworld`/`lpi`/`shutdown`，防关服日志死循环 | M1a | `adapters/sevendtd/telnet.go` | TC-03, UT-TEL | 核心已实现（Mock TCP 通过） |
 | REQ-007 | 多实例自动分配无冲突端口（TCP `26900` / UDP `26900–26903` / Telnet `8081`） | M1a | `internal/adapter`, `adapters/sevendtd` | TC-11 | 待开发 |
 | REQ-008 | 默认每 6 小时备份 `Saves/` 下全部世界；回滚前生成 `prerollback_*`；校验同盘风险 | M1a | `internal/backup` | TC-03 | 待开发 |
 | REQ-009 | 崩溃重启 + 内存阈值/定时重启（有人阻断、无人执行；在线查询失败降级人工确认） | M1a | `internal/guard` | TC-04, TC-08 | 待开发 |

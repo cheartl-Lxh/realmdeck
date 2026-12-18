@@ -6,12 +6,12 @@
 
 | 用例编号 | 模块 | 验证要点 | 目标状态 |
 | :--- | :--- | :--- | :--- |
-| UT-CFG | `internal/config` | 合法 `instance.yaml` 往返读写、非法 `id`（含 `../`/中文/空格）拒绝、`GameWorld`/`GameName` 变更检测、UTC 无冒号时间戳、原子写无残留 `.tmp` | 本轮执行 |
-| UT-DB | `internal/db` | WAL 模式启用、8 表幂等迁移、YAML→DB 只读索引同步、`job` 异常中断启动恢复、`audit_log` 写入与时间倒序查询 | 本轮执行 |
-| UT-7RG | `adapters/sevendtd/region.go` | 合法 `.7rg` 通过；坏魔数检出；坏扇区索引（`<3`/越界/缺 `ttc\x00`）检出；优先从合规 `.early.bak` 还原（拒绝体积 <90% 或含坏指针快照）；无可用快照退回 L1 修头且保留 `.broken.bak`；`error_backup_*` 隔离 | 本轮执行 |
-| UT-LOG | `adapters/sevendtd/logwatch.go` | 增量读偏移推进；`Sector offset < 3` / `Incorrect region file header` 触发快照回调且同区域 60s 去重；`FELLTHROUGHWORLD` 仅生成报告不触发删除；`Failed initializing ModAPI` / `Mod with same name` / `createWorld() done` / `StartGame done` 解析 | 本轮执行 |
-| UT-TEL | `adapters/sevendtd/telnet.go` | 本地 Mock TCP 服务端：无密码/有密码鉴权、发 `saveworld` / `lpi` / `shutdown`、回执读取、**指令完成即断开连接** | 本轮执行 |
-| UT-CLI | `cmd/realmdeck` | 默认拒绝非 loopback 监听（未传 `--allow-lan`）；`init-admin` bcrypt 哈希落库不存明文；`check-region` 默认只读 | 本轮执行 |
+| UT-CFG | `internal/config` | 合法 `instance.yaml` 往返读写、非法 `id`（含 `../`/中文/空格）拒绝、`GameWorld`/`GameName` 变更检测、UTC 无冒号时间戳、原子写无残留 `.tmp` | ✅ 已通过（67.7%） |
+| UT-DB | `internal/db` | WAL 模式启用、8 表幂等迁移、YAML→DB 只读索引同步、`job` 异常中断启动恢复、`audit_log` 写入与时间倒序查询 | ✅ 已通过（75.3%） |
+| UT-7RG | `adapters/sevendtd/region.go` | 合法 `.7rg` 通过；坏魔数检出；坏扇区索引（`<3`/越界/缺 `ttc\x00`）检出；优先从合规 `.early.bak` 还原（拒绝体积 <90% 或含坏指针快照）；无可用快照退回 L1 修头且保留 `.broken.bak`；`error_backup_*` 隔离 | ✅ 已通过（66.4% 包均值） |
+| UT-LOG | `adapters/sevendtd/logwatch.go` | 增量读偏移推进；`Sector offset < 3` / `Incorrect region file header` 触发快照回调且同区域 60s 去重；`FELLTHROUGHWORLD` 仅生成报告不触发删除；`Failed initializing ModAPI` / `Mod with same name` / `createWorld() done` / `StartGame done` 解析 | ✅ 已通过（66.4% 包均值） |
+| UT-TEL | `adapters/sevendtd/telnet.go` | 本地 Mock TCP 服务端：无密码/有密码鉴权、发 `saveworld` / `lpi` / `shutdown`、回执读取、**指令完成即断开连接** | ✅ 已通过（66.4% 包均值） |
+| UT-CLI | `cmd/realmdeck` | 默认拒绝非 loopback 监听（未传 `--allow-lan`）；`init-admin` bcrypt 哈希落库不存明文；`check-region` 默认只读 | ✅ 已通过（44.1%） |
 
 ## 二、集成与系统验收用例（M1a/M1b 收口必测）
 
