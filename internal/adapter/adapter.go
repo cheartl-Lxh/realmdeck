@@ -258,3 +258,8 @@ type SettingsConfigurator interface {
 	ReadSettings(inst *config.Instance, instDir string) (map[string]string, error)
 	ApplySettings(inst *config.Instance, instDir, saveRoot string, values map[string]string) error
 }
+
+// WorldLister discovers selectable world maps on disk for a game instance.
+type WorldLister interface {
+	ListWorlds(inst *config.Instance, instDir string) []FieldOption
+}

@@ -42,7 +42,7 @@ func (a *Adapter) Spec() adapter.Spec {
 		Mods: adapter.ModsSpec{
 			Dir:                "mods",
 			DisabledDir:        "mods_disabled",
-			AllowedExtensions:  []string{".dll", ".xml", ".txt", ".csv", ".png", ".jpg", ".unity3d", ".json"},
+			AllowedExtensions:  []string{".dll", ".xml", ".txt", ".csv", ".png", ".jpg", ".unity3d", ".json", ".bytes", ".ttf", ".otf", ".ogg", ".wav", ".mp3", ".ini", ".cfg", ".md", ".assets", ".resource"},
 			ClientSyncRequired: true,
 			ModEventTypes: []string{
 				string(EventModAPIFailed),
@@ -94,8 +94,15 @@ func (a *Adapter) Spec() adapter.Spec {
 				{ID: "latest_experimental", Label: "实验版 (latest_experimental)", Description: "最新测试分支"},
 			},
 			WorldFields: []adapter.FieldSpec{
-				{Key: "game_world", Label: "世界地图 (GameWorld)", Type: "text", Default: "Navezgane", Placeholder: "Navezgane / RWG / Redeker City", Required: true},
-				{Key: "game_name", Label: "存档名称 (GameName)", Type: "text", Default: "MyWorld01", Placeholder: "仅英文/数字建议", Required: true},
+				{Key: "game_world", Label: "世界地图 (GameWorld)", Type: "combobox", Default: "Navezgane", Placeholder: "Navezgane / Pregen08k1 / RWG", Required: true, Help: "自动扫描服务端 Data/Worlds、模组 Worlds 与已生成地图；也可输入 RWG 随机生成"},
+				{Key: "WorldGenSize", Label: "RWG 世界大小（像素）", Type: "select", Default: "6144", Options: []adapter.FieldOption{
+					{Value: "4096", Label: "4096 (4K 小图)"},
+					{Value: "6144", Label: "6144 (6K 推荐)"},
+					{Value: "8192", Label: "8192 (8K 大图)"},
+					{Value: "10240", Label: "10240 (10K 超大图)"},
+				}},
+				{Key: "WorldGenSeed", Label: "RWG 世界种子（仅 RWG 生效）", Type: "text", Placeholder: "留空或填任意英文/数字"},
+				{Key: "game_name", Label: "存档名称 (GameName)", Type: "text", Default: "MyWorld01", Placeholder: "建议英文/数字", Required: true},
 				{Key: "GameDifficulty", Label: "游戏难度 (0-5)", Type: "select", Default: "2", Options: []adapter.FieldOption{
 					{Value: "0", Label: "0 - 拾荒者"},
 					{Value: "1", Label: "1 - 冒险者"},
@@ -104,15 +111,38 @@ func (a *Adapter) Spec() adapter.Spec {
 					{Value: "4", Label: "4 - 生存者"},
 					{Value: "5", Label: "5 - 疯狂"},
 				}},
-				{Key: "DayNightLength", Label: "游戏一天时长（分钟）", Type: "number", Default: "60", Placeholder: "60"},
+				{Key: "DayNightLength", Label: "一天时长（分钟）", Type: "number", Default: "60", Placeholder: "60"},
+				{Key: "DayLightLength", Label: "白天时长（小时）", Type: "number", Default: "18", Placeholder: "18"},
+				{Key: "BloodMoonFrequency", Label: "血月周期（天，0 关闭）", Type: "number", Default: "7", Placeholder: "7"},
 			},
 			ServerFields: []adapter.FieldSpec{
 				{Key: "ServerName", Label: "服务器显示名称", Type: "text", Default: "RealmDeck 7DTD", Required: true},
+				{Key: "ServerDescription", Label: "服务器简介", Type: "text", Placeholder: "可选简介"},
+				{Key: "ServerVisibility", Label: "大厅可见性", Type: "select", Default: "2", Options: []adapter.FieldOption{
+					{Value: "2", Label: "2 - 公开列表"},
+					{Value: "1", Label: "1 - 仅好友"},
+					{Value: "0", Label: "0 - 隐藏（仅 IP 直连）"},
+				}},
 				{Key: "ServerPassword", Label: "进服密码（留空不改）", Type: "password", Secret: true, Placeholder: "可留空"},
 				{Key: "ServerMaxPlayerCount", Label: "最大玩家数", Type: "number", Default: "8"},
 				{Key: "EACEnabled", Label: "启用 EAC 反作弊", Type: "select", Default: "true", Options: []adapter.FieldOption{
 					{Value: "true", Label: "开启（原版联机默认）"},
 					{Value: "false", Label: "关闭（部分服务端模组需关闭）"},
+				}},
+				{Key: "LootAbundance", Label: "搜刮资源倍率 (%)", Type: "number", Default: "100"},
+				{Key: "XPMultiplier", Label: "经验获取倍率 (%)", Type: "number", Default: "100"},
+				{Key: "DropOnDeath", Label: "死亡掉落模式", Type: "select", Default: "1", Options: []adapter.FieldOption{
+					{Value: "0", Label: "0 - 掉落全部"},
+					{Value: "1", Label: "1 - 仅掉落工具栏"},
+					{Value: "2", Label: "2 - 仅掉落背包"},
+					{Value: "3", Label: "3 - 死亡销毁全部"},
+					{Value: "4", Label: "4 - 不掉落"},
+				}},
+				{Key: "PlayerKillingMode", Label: "PVP 伤害模式", Type: "select", Default: "3", Options: []adapter.FieldOption{
+					{Value: "0", Label: "0 - 禁止伤害玩家"},
+					{Value: "1", Label: "1 - 仅可击杀陌生人"},
+					{Value: "2", Label: "2 - 仅可击杀盟友"},
+					{Value: "3", Label: "3 - 允许所有玩家 PVP"},
 				}},
 				{Key: "memory_threshold_mb", Label: "内存守护重启阈值 (MB)", Type: "number", Default: "6144", Help: "达到阈值且无人在线时自动重启防爆内存写坏存档"},
 			},

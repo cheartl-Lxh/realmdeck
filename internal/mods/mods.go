@@ -20,10 +20,10 @@ import (
 )
 
 const (
-	DefaultMaxUploadBytes      int64 = 64 << 20  // 64 MB
-	DefaultMaxFiles                  = 5000
-	DefaultMaxFileBytes        int64 = 128 << 20 // 128 MB
-	DefaultMaxTotalBytes       int64 = 512 << 20 // 512 MB
+	DefaultMaxUploadBytes      int64 = 2 << 30 // 2 GiB
+	DefaultMaxFiles                  = 50000
+	DefaultMaxFileBytes        int64 = 1 << 30 // 1 GiB
+	DefaultMaxTotalBytes       int64 = 4 << 30 // 4 GiB
 	DefaultMaxCompressionRatio       = 100
 )
 
@@ -80,9 +80,18 @@ func ValidateFolderName(name string) error {
 func enabledDir(instDir string) string  { return filepath.Join(instDir, "mods") }
 func disabledDir(instDir string) string { return filepath.Join(instDir, "mods_disabled") }
 
-// InstallZip validates an uploaded mod archive against path traversal, symlinks, zip bombs,
-// and extension whitelists before atomically installing it into <instDir>/mods/.
+// InstallZip validates and installs a single mod folder from zipName into <instDir>/mods/.
 func InstallZip(instDir, zipName string, r io.Reader, allowedExts []string, lim Limits) (ModStatus, error) {
+	list, err := InstallZipBatch(instDir, zipName, r, allowedExts, lim)
+	if err != nil {
+		return ModStatus{}, err
+	}
+	return list[0], nil
+}
+
+// InstallZipBatch validates an uploaded mod or multi-mod pack archive (including Mods/<ModA>/...)
+// against path traversal, symlinks, zip bombs, and extension whitelists before installing into <instDir>/mods/.
+func InstallZipBatch(instDir, zipName string, r io.Reader, allowedExts []string, lim Limits) ([]ModStatus, error) {
 	if lim.MaxUploadBytes <= 0 {
 		lim = DefaultLimits()
 	}
@@ -93,7 +102,7 @@ func InstallZip(instDir, zipName string, r io.Reader, allowedExts []string, lim 
 
 	tmpZip, err := os.CreateTemp("", "realmdeck-mod-*.zip")
 	if err != nil {
-		return ModStatus{}, fmt.Errorf("create temp upload: %w", err)
+		return nil, fmt.Errorf("create temp upload: %w", err)
 	}
 	tmpZipPath := tmpZip.Name()
 	defer func() {
@@ -105,112 +114,161 @@ func InstallZip(instDir, zipName string, r io.Reader, allowedExts []string, lim 
 	limited := io.LimitReader(r, lim.MaxUploadBytes+1)
 	written, err := io.Copy(io.MultiWriter(tmpZip, hasher), limited)
 	if err != nil {
-		return ModStatus{}, fmt.Errorf("save upload: %w", err)
+		return nil, fmt.Errorf("save upload: %w", err)
 	}
 	if written > lim.MaxUploadBytes {
-		return ModStatus{}, fmt.Errorf("upload exceeds max size (%d bytes)", lim.MaxUploadBytes)
+		return nil, fmt.Errorf("upload exceeds max size (%d bytes)", lim.MaxUploadBytes)
 	}
 	if err := tmpZip.Close(); err != nil {
-		return ModStatus{}, err
+		return nil, err
 	}
 	zipHash := hex.EncodeToString(hasher.Sum(nil))
 
 	zr, err := zip.OpenReader(tmpZipPath)
 	if err != nil {
-		return ModStatus{}, fmt.Errorf("invalid zip archive: %w", err)
+		return nil, fmt.Errorf("invalid zip archive: %w", err)
 	}
 	defer func() { _ = zr.Close() }()
 
 	if len(zr.File) == 0 {
-		return ModStatus{}, fmt.Errorf("empty zip archive")
+		return nil, fmt.Errorf("empty zip archive")
 	}
 	if len(zr.File) > lim.MaxFiles {
-		return ModStatus{}, fmt.Errorf("zip contains too many entries (%d > %d)", len(zr.File), lim.MaxFiles)
+		return nil, fmt.Errorf("zip contains too many entries (%d > %d)", len(zr.File), lim.MaxFiles)
 	}
 
 	// Pre-validate every entry before touching the destination directory.
 	var declaredTotal uint64
 	topDirs := map[string]bool{}
+	secondDirsUnderMods := map[string]bool{}
+	hasModsRootFiles := false
 	hasRootFiles := false
 	for _, zf := range zr.File {
 		if err := validateZipEntry(zf, extSet, lim); err != nil {
-			return ModStatus{}, err
+			return nil, err
 		}
 		if !zf.FileInfo().IsDir() {
 			declaredTotal += zf.UncompressedSize64
 			if declaredTotal > uint64(lim.MaxTotalBytes) {
-				return ModStatus{}, fmt.Errorf("zip exceeds max uncompressed size (%d bytes)", lim.MaxTotalBytes)
+				return nil, fmt.Errorf("zip exceeds max uncompressed size (%d bytes)", lim.MaxTotalBytes)
 			}
 		}
-		parts := strings.Split(strings.TrimPrefix(strings.ReplaceAll(zf.Name, `\`, `/`), "./"), "/")
+		norm := strings.TrimPrefix(strings.ReplaceAll(zf.Name, `\`, `/`), "./")
+		parts := strings.Split(norm, "/")
 		if len(parts) > 1 && parts[0] != "" {
 			topDirs[parts[0]] = true
-		} else if !zf.FileInfo().IsDir() {
+			if strings.EqualFold(parts[0], "Mods") {
+				if len(parts) > 2 && parts[1] != "" {
+					secondDirsUnderMods[parts[1]] = true
+				} else if !zf.FileInfo().IsDir() && len(parts) == 2 && parts[1] != "" {
+					hasModsRootFiles = true
+				}
+			}
+		} else if !zf.FileInfo().IsDir() && parts[0] != "" {
 			hasRootFiles = true
 		}
 	}
 
-	singleRoot := len(topDirs) == 1 && !hasRootFiles
-	var folderName string
-	if singleRoot {
-		for k := range topDirs {
-			folderName = k
+	stripSegs := 0
+	var folders []string
+	var singleFallbackFolder string
+	modsWrapper := len(topDirs) == 1 && !hasRootFiles && !hasModsRootFiles && len(secondDirsUnderMods) >= 1
+	for k := range topDirs {
+		if modsWrapper && !strings.EqualFold(k, "Mods") {
+			modsWrapper = false
 		}
-	} else {
-		base := strings.TrimSuffix(filepath.Base(zipName), filepath.Ext(zipName))
-		folderName = base
 	}
-	if err := ValidateFolderName(folderName); err != nil {
-		return ModStatus{}, err
+	switch {
+	case modsWrapper:
+		stripSegs = 2
+		for f := range secondDirsUnderMods {
+			folders = append(folders, f)
+		}
+	case len(topDirs) > 1 && !hasRootFiles:
+		stripSegs = 1
+		for f := range topDirs {
+			folders = append(folders, f)
+		}
+	case len(topDirs) == 1 && !hasRootFiles:
+		stripSegs = 1
+		for f := range topDirs {
+			folders = append(folders, f)
+		}
+	default:
+		stripSegs = 0
+		singleFallbackFolder = strings.TrimSuffix(filepath.Base(zipName), filepath.Ext(zipName))
+		folders = []string{singleFallbackFolder}
 	}
+	sort.Strings(folders)
 
 	modsRoot := enabledDir(instDir)
 	if err := os.MkdirAll(modsRoot, 0o750); err != nil {
-		return ModStatus{}, err
+		return nil, err
 	}
-	destDir := filepath.Join(modsRoot, folderName)
-	if _, err := os.Stat(destDir); err == nil {
-		return ModStatus{}, fmt.Errorf("mod folder %q already exists in mods/", folderName)
-	}
-	if _, err := os.Stat(filepath.Join(disabledDir(instDir), folderName)); err == nil {
-		return ModStatus{}, fmt.Errorf("mod folder %q already exists in mods_disabled/", folderName)
+	for _, folderName := range folders {
+		if err := ValidateFolderName(folderName); err != nil {
+			return nil, err
+		}
+		if _, err := os.Stat(filepath.Join(modsRoot, folderName)); err == nil {
+			return nil, fmt.Errorf("mod folder %q already exists in mods/", folderName)
+		}
+		if _, err := os.Stat(filepath.Join(disabledDir(instDir), folderName)); err == nil {
+			return nil, fmt.Errorf("mod folder %q already exists in mods_disabled/", folderName)
+		}
 	}
 
-	stageDir, err := os.MkdirTemp(modsRoot, ".install-*")
+	stageRoot, err := os.MkdirTemp(modsRoot, ".install-*")
 	if err != nil {
-		return ModStatus{}, err
+		return nil, err
 	}
 	cleanup := true
 	defer func() {
 		if cleanup {
-			_ = os.RemoveAll(stageDir)
+			_ = os.RemoveAll(stageRoot)
 		}
 	}()
 
 	var actualTotal int64
 	for _, zf := range zr.File {
-		rel := strings.TrimPrefix(strings.ReplaceAll(zf.Name, `\`, `/`), "./")
-		if singleRoot {
-			parts := strings.SplitN(rel, "/", 2)
-			if len(parts) < 2 || parts[1] == "" {
+		norm := strings.TrimPrefix(strings.ReplaceAll(zf.Name, `\`, `/`), "./")
+		var folderName, rel string
+		if stripSegs == 0 {
+			folderName = singleFallbackFolder
+			rel = norm
+		} else {
+			parts := strings.SplitN(norm, "/", stripSegs+1)
+			if len(parts) < stripSegs {
 				continue
 			}
-			rel = parts[1]
+			folderName = parts[stripSegs-1]
+			if len(parts) > stripSegs {
+				rel = parts[stripSegs]
+			}
 		}
-		target := filepath.Join(stageDir, filepath.FromSlash(rel))
-		cleanStage := filepath.Clean(stageDir) + string(os.PathSeparator)
+		if folderName == "" {
+			continue
+		}
+		folderStage := filepath.Join(stageRoot, folderName)
+		if rel == "" {
+			if err := os.MkdirAll(folderStage, 0o750); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		target := filepath.Join(folderStage, filepath.FromSlash(rel))
+		cleanStage := filepath.Clean(folderStage) + string(os.PathSeparator)
 		if !strings.HasPrefix(filepath.Clean(target)+string(os.PathSeparator), cleanStage) &&
-			filepath.Clean(target) != filepath.Clean(stageDir) {
-			return ModStatus{}, fmt.Errorf("zip entry escapes staging dir: %q", zf.Name)
+			filepath.Clean(target) != filepath.Clean(folderStage) {
+			return nil, fmt.Errorf("zip entry escapes staging dir: %q", zf.Name)
 		}
 		if zf.FileInfo().IsDir() {
 			if err := os.MkdirAll(target, 0o750); err != nil {
-				return ModStatus{}, err
+				return nil, err
 			}
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
-			return ModStatus{}, err
+			return nil, err
 		}
 		remain := lim.MaxTotalBytes - actualTotal
 		perFile := lim.MaxFileBytes
@@ -219,20 +277,29 @@ func InstallZip(instDir, zipName string, r io.Reader, allowedExts []string, lim 
 		}
 		n, err := extractLimited(zf, target, perFile)
 		if err != nil {
-			return ModStatus{}, err
+			return nil, err
 		}
 		actualTotal += n
 	}
 
-	if err := os.Rename(stageDir, destDir); err != nil {
-		return ModStatus{}, fmt.Errorf("finalize mod install: %w", err)
+	out := make([]ModStatus, 0, len(folders))
+	for _, folderName := range folders {
+		src := filepath.Join(stageRoot, folderName)
+		if _, err := os.Stat(src); os.IsNotExist(err) {
+			continue
+		}
+		destDir := filepath.Join(modsRoot, folderName)
+		if err := os.Rename(src, destDir); err != nil {
+			return nil, fmt.Errorf("finalize mod install %s: %w", folderName, err)
+		}
+		st := inspectModDir(destDir, folderName, true)
+		st.SourceFile = filepath.Base(zipName)
+		st.SHA256 = zipHash
+		out = append(out, st)
 	}
 	cleanup = false
-
-	st := inspectModDir(destDir, folderName, true)
-	st.SourceFile = filepath.Base(zipName)
-	st.SHA256 = zipHash
-	return st, nil
+	_ = os.RemoveAll(stageRoot)
+	return out, nil
 }
 
 func validateZipEntry(zf *zip.File, allowedExts map[string]bool, lim Limits) error {

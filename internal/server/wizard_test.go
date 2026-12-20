@@ -171,6 +171,7 @@ func TestWizardLinkExistingDirAndCustomSavePath(t *testing.T) {
 	}
 	_ = os.WriteFile(filepath.Join(extServer, binName), []byte("external-exe"), 0o750)
 	_ = os.WriteFile(filepath.Join(extServer, "serverconfig.xml"), []byte("<ServerSettings>\n</ServerSettings>\n"), 0o640)
+	_ = os.MkdirAll(filepath.Join(extServer, "Data", "Worlds", "Pregen08k1"), 0o750)
 
 	body, _ := json.Marshal(map[string]string{
 		"source":    "link",
@@ -219,5 +220,9 @@ func TestWizardLinkExistingDirAndCustomSavePath(t *testing.T) {
 	xmlRaw, _ := os.ReadFile(filepath.Join(extServer, "serverconfig.xml"))
 	if !strings.Contains(string(xmlRaw), `Linked 7DTD`) {
 		t.Fatalf("expected external serverconfig.xml updated, got:\n%s", string(xmlRaw))
+	}
+	getSet := do(http.MethodGet, "/api/instances/link-7d/settings", nil, "")
+	if getSet.Code != http.StatusOK || !strings.Contains(getSet.Body.String(), "Pregen08k1") || !strings.Contains(getSet.Body.String(), "RWG") {
+		t.Fatalf("expected scanned worlds in settings response: %d %s", getSet.Code, getSet.Body.String())
 	}
 }

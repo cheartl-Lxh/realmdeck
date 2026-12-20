@@ -91,9 +91,16 @@ func TestSevenDTDLocalImportAndSettingsRoundTrip(t *testing.T) {
 	inst.GameName = "WizSave"
 	if err := ad.ApplySettings(inst, instDir, filepath.Join(instDir, "saves"), map[string]string{
 		"ServerName":           "My 7DTD",
+		"ServerDescription":    "Friends server",
+		"ServerVisibility":     "1",
 		"ServerPassword":       "secret123",
 		"ServerMaxPlayerCount": "12",
 		"GameDifficulty":       "3",
+		"WorldGenSize":         "8192",
+		"WorldGenSeed":         "Seed42",
+		"LootAbundance":        "150",
+		"DropOnDeath":          "4",
+		"PlayerKillingMode":    "0",
 	}); err != nil {
 		t.Fatalf("ApplySettings failed: %v", err)
 	}
@@ -101,7 +108,24 @@ func TestSevenDTDLocalImportAndSettingsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if read["ServerName"] != "My 7DTD" || read["ServerMaxPlayerCount"] != "12" || read["GameDifficulty"] != "3" {
+	if read["ServerName"] != "My 7DTD" || read["ServerMaxPlayerCount"] != "12" || read["GameDifficulty"] != "3" ||
+		read["WorldGenSize"] != "8192" || read["WorldGenSeed"] != "Seed42" || read["LootAbundance"] != "150" ||
+		read["DropOnDeath"] != "4" || read["PlayerKillingMode"] != "0" || read["ServerVisibility"] != "1" {
 		t.Fatalf("unexpected ReadSettings: %+v", read)
+	}
+
+	// ListWorlds scans Data/Worlds, mod Worlds, GeneratedWorlds, and always offers RWG.
+	_ = os.MkdirAll(filepath.Join(instDir, "server", "Data", "Worlds", "Navezgane"), 0o750)
+	_ = os.MkdirAll(filepath.Join(instDir, "mods", "MapPack", "Worlds", "Redeker City"), 0o750)
+	_ = os.MkdirAll(filepath.Join(instDir, "saves", "GeneratedWorlds", "MyGenWorld"), 0o750)
+	worlds := ad.ListWorlds(inst, instDir)
+	joined := ""
+	for _, w := range worlds {
+		joined += w.Value + "|" + w.Label + ";"
+	}
+	for _, want := range []string{"Navezgane", "Redeker City", "MyGenWorld", "RWG"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("ListWorlds missing %q in %s", want, joined)
+		}
 	}
 }

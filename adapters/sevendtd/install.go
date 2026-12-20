@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -231,15 +232,92 @@ func buildSteamCMDArgs(installDir, branch, user, pass string) []string {
 	return append(args, "validate", "+quit")
 }
 
+var extraSettingKeys = []string{
+	"WorldGenSize",
+	"WorldGenSeed",
+	"GameDifficulty",
+	"DayNightLength",
+	"DayLightLength",
+	"BloodMoonFrequency",
+	"ServerName",
+	"ServerDescription",
+	"ServerVisibility",
+	"ServerMaxPlayerCount",
+	"EACEnabled",
+	"LootAbundance",
+	"XPMultiplier",
+	"DropOnDeath",
+	"PlayerKillingMode",
+}
+
+// ListWorlds scans vanilla Data/Worlds, modpack Worlds, and GeneratedWorlds for selectable maps.
+func (a *Adapter) ListWorlds(inst *config.Instance, instDir string) []adapter.FieldOption {
+	srvDir := inst.ResolvedServerDir(instDir)
+	saveDir := inst.ResolvedSaveDir(instDir)
+	seen := map[string]bool{}
+	var out []adapter.FieldOption
+	addDir := func(parent, tag string) {
+		entries, err := os.ReadDir(parent)
+		if err != nil {
+			return
+		}
+		var names []string
+		for _, e := range entries {
+			if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+				names = append(names, e.Name())
+			}
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			key := strings.ToLower(name)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, adapter.FieldOption{
+				Value: name,
+				Label: fmt.Sprintf("%s (%s)", name, tag),
+			})
+		}
+	}
+
+	addDir(filepath.Join(srvDir, "Data", "Worlds"), "内置地图")
+	for _, modsRoot := range []string{filepath.Join(instDir, "mods"), filepath.Join(srvDir, "Mods")} {
+		modsEntries, err := os.ReadDir(modsRoot)
+		if err != nil {
+			continue
+		}
+		for _, me := range modsEntries {
+			if me.IsDir() {
+				addDir(filepath.Join(modsRoot, me.Name(), "Worlds"), "模组: "+me.Name())
+			}
+		}
+	}
+	addDir(filepath.Join(saveDir, "GeneratedWorlds"), "已生成 RWG")
+
+	if !seen["rwg"] {
+		out = append(out, adapter.FieldOption{Value: "RWG", Label: "RWG (随机生成新世界)"})
+	}
+	return out
+}
+
 func (a *Adapter) ReadSettings(inst *config.Instance, instDir string) (map[string]string, error) {
 	out := map[string]string{
 		"game_world":           inst.GameWorld,
 		"game_name":            inst.GameName,
+		"WorldGenSize":         "6144",
 		"GameDifficulty":       "2",
 		"DayNightLength":       "60",
+		"DayLightLength":       "18",
+		"BloodMoonFrequency":   "7",
 		"ServerName":           inst.DisplayName,
+		"ServerVisibility":     "2",
 		"ServerMaxPlayerCount": "8",
 		"EACEnabled":           "true",
+		"LootAbundance":        "100",
+		"XPMultiplier":         "100",
+		"DropOnDeath":          "1",
+		"PlayerKillingMode":    "3",
 		"memory_threshold_mb":  strconv.Itoa(inst.Guard.MemoryThresholdMB),
 	}
 	xmlPath := filepath.Join(inst.ResolvedServerDir(instDir), "serverconfig.xml")
@@ -250,19 +328,18 @@ func (a *Adapter) ReadSettings(inst *config.Instance, instDir string) (map[strin
 		}
 		return nil, err
 	}
+	allowed := make(map[string]bool, len(extraSettingKeys))
+	for _, k := range extraSettingKeys {
+		allowed[k] = true
+	}
 	for _, m := range reXMLProp.FindAllStringSubmatch(string(raw), -1) {
 		k, v := m[1], m[2]
-		switch k {
-		case "GameDifficulty", "DayNightLength", "ServerName", "ServerMaxPlayerCount", "EACEnabled":
+		if allowed[k] {
 			out[k] = v
-		case "GameWorld":
-			if out["game_world"] == "" {
-				out["game_world"] = v
-			}
-		case "GameName":
-			if out["game_name"] == "" {
-				out["game_name"] = v
-			}
+		} else if k == "GameWorld" && out["game_world"] == "" {
+			out["game_world"] = v
+		} else if k == "GameName" && out["game_name"] == "" {
+			out["game_name"] = v
 		}
 	}
 	return out, nil
@@ -284,7 +361,7 @@ func (a *Adapter) ApplySettings(inst *config.Instance, instDir, saveRoot string,
 		return err
 	}
 	text := string(raw)
-	for _, key := range []string{"GameDifficulty", "DayNightLength", "ServerName", "ServerMaxPlayerCount", "EACEnabled"} {
+	for _, key := range extraSettingKeys {
 		if v := strings.TrimSpace(values[key]); v != "" {
 			if strings.ContainsAny(v, "\"<>\r\n") {
 				return fmt.Errorf("invalid characters in %s", key)

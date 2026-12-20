@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/cheartl-Lxh/realmdeck/internal/adapter"
 	"github.com/cheartl-Lxh/realmdeck/internal/auth"
@@ -180,7 +181,7 @@ func (s *Server) handleUploadMod(w http.ResponseWriter, r *http.Request, sess au
 	}
 	defer func() { _ = file.Close() }()
 
-	installed, err := mods.InstallZip(instDir, hdr.Filename, file, ad.Spec().Mods.AllowedExtensions, lim)
+	installed, err := mods.InstallZipBatch(instDir, hdr.Filename, file, ad.Spec().Mods.AllowedExtensions, lim)
 	if err != nil {
 		_ = s.Store.AppendAudit(db.AuditEntry{
 			Actor: sess.Username, Role: sess.Role, Action: "upload_mod",
@@ -189,23 +190,33 @@ func (s *Server) handleUploadMod(w http.ResponseWriter, r *http.Request, sess au
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	// Persist source file and SHA256 into instance.yaml before syncing full directory scan.
-	inst.Mods = append(inst.Mods, config.ModEntry{
-		Name:       installed.Name,
-		Version:    installed.Version,
-		Enabled:    true,
-		SourceFile: installed.SourceFile,
-		SHA256:     installed.SHA256,
-	})
+	for _, m := range installed {
+		inst.Mods = append(inst.Mods, config.ModEntry{
+			Name:       m.Name,
+			Version:    m.Version,
+			Enabled:    true,
+			SourceFile: m.SourceFile,
+			SHA256:     m.SHA256,
+		})
+	}
 	if _, _, err := s.syncModsToConfig(yamlPath, inst, instDir); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	summary := installed[0]
+	if len(installed) > 1 {
+		folders := make([]string, 0, len(installed))
+		for _, m := range installed {
+			folders = append(folders, m.Folder)
+		}
+		summary.Folder = strings.Join(folders, ", ")
+		summary.Name = fmt.Sprintf("%s 等 %d 个模组", installed[0].Name, len(installed))
+	}
 	_ = s.Store.AppendAudit(db.AuditEntry{
 		Actor: sess.Username, Role: sess.Role, Action: "upload_mod",
-		Target: id, ParamsSummary: fmt.Sprintf("folder=%s sha256=%s", installed.Folder, installed.SHA256[:12]), Result: "ok",
+		Target: id, ParamsSummary: fmt.Sprintf("count=%d sha256=%s", len(installed), installed[0].SHA256[:12]), Result: "ok",
 	})
-	writeJSON(w, http.StatusCreated, installed)
+	writeJSON(w, http.StatusCreated, summary)
 }
 
 func (s *Server) handleToggleMod(w http.ResponseWriter, r *http.Request, sess auth.Session) {

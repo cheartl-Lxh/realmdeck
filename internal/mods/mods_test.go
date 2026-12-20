@@ -189,3 +189,32 @@ func TestSyncToServerDirPreservesUnmanagedAndRemovesDisabled(t *testing.T) {
 		t.Fatalf("unmanaged mod must not be removed: %v", err)
 	}
 }
+
+func TestInstallZipBatchUnwrapsModpackFolders(t *testing.T) {
+	instDir := t.TempDir()
+	allowed := []string{".xml", ".dll", ".bytes"}
+	pack := buildZip(t, map[string]string{
+		"Mods/CoreMod/ModInfo.xml":   `<xml><Name value="CoreMod"/><DisplayName value="CoreMod"/></xml>`,
+		"Mods/ExtraMod/ModInfo.xml":  `<xml><Name value="ExtraMod"/><DisplayName value="ExtraMod"/></xml>`,
+		"Mods/ExtraMod/asset.bytes":  "data",
+	})
+	installed, err := InstallZipBatch(instDir, "mod.zip", bytes.NewReader(pack), allowed, DefaultLimits())
+	if err != nil {
+		t.Fatalf("InstallZipBatch Mods/ wrapper failed: %v", err)
+	}
+	if len(installed) != 2 || installed[0].Folder != "CoreMod" || installed[1].Folder != "ExtraMod" {
+		t.Fatalf("unexpected installed batch: %+v", installed)
+	}
+	if _, err := os.Stat(filepath.Join(instDir, "mods", "ExtraMod", "asset.bytes")); err != nil {
+		t.Fatalf("missing extracted modpack file: %v", err)
+	}
+
+	multi := buildZip(t, map[string]string{
+		"PackA/ModInfo.xml": `<xml><Name value="PackA"/><DisplayName value="PackA"/></xml>`,
+		"PackB/ModInfo.xml": `<xml><Name value="PackB"/><DisplayName value="PackB"/></xml>`,
+	})
+	installed2, err := InstallZipBatch(instDir, "multi.zip", bytes.NewReader(multi), allowed, DefaultLimits())
+	if err != nil || len(installed2) != 2 {
+		t.Fatalf("InstallZipBatch multi-top failed: len=%d err=%v", len(installed2), err)
+	}
+}

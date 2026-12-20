@@ -292,14 +292,30 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request, _ aut
 		}
 	}
 	saveRoot := inst.ResolvedSaveDir(instDir)
+	schema := ad.Spec().Setup
+	var availableWorlds []adapter.FieldOption
+	if wl, ok := ad.(adapter.WorldLister); ok {
+		availableWorlds = wl.ListWorlds(inst, instDir)
+		if len(schema.WorldFields) > 0 {
+			wf := make([]adapter.FieldSpec, len(schema.WorldFields))
+			copy(wf, schema.WorldFields)
+			for i := range wf {
+				if wf[i].Key == "game_world" {
+					wf[i].Options = availableWorlds
+				}
+			}
+			schema.WorldFields = wf
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"schema":     ad.Spec().Setup,
-		"ports":      inst.Ports,
-		"values":     values,
-		"version":    inst.Version,
-		"server_dir": inst.ResolvedServerDir(instDir),
-		"save_dir":   saveRoot,
-		"instance":   inst,
+		"schema":           schema,
+		"available_worlds": availableWorlds,
+		"ports":            inst.Ports,
+		"values":           values,
+		"version":          inst.Version,
+		"server_dir":       inst.ResolvedServerDir(instDir),
+		"save_dir":         saveRoot,
+		"instance":         inst,
 	})
 }
 

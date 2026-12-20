@@ -538,13 +538,29 @@ async function launchServer() {
         — 若与朋友联机，请放行游戏 TCP/UDP 端口或使用内网穿透。
       </p>
 
-      <h3>世界与存档路径</h3>
+      <div class="row" style="justify-content: space-between; margin-bottom: 0.5rem">
+        <h3 style="margin: 0">世界与存档路径</h3>
+        <button type="button" @click="loadStep3">重新扫描地图 / 配置</button>
+      </div>
       <div class="field-grid">
         <div v-for="f in settingsData.schema.world_fields || []" :key="f.key" class="field">
           <label :for="`set-${f.key}`">{{ f.label }}<span v-if="f.required"> *</span></label>
           <select v-if="f.type === 'select'" :id="`set-${f.key}`" v-model="formValues[f.key]">
             <option v-for="opt in f.options || []" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
+          <template v-else-if="f.type === 'combobox'">
+            <input
+              :id="`set-${f.key}`"
+              v-model="formValues[f.key]"
+              :list="`dl-${f.key}`"
+              :placeholder="f.placeholder"
+              :required="f.required"
+              @input="needsWorldConfirm = false"
+            />
+            <datalist :id="`dl-${f.key}`">
+              <option v-for="opt in f.options || []" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+            </datalist>
+          </template>
           <input
             v-else
             :id="`set-${f.key}`"
