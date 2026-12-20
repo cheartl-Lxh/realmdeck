@@ -112,6 +112,7 @@ const displayName = ref('')
 const customId = ref('')
 
 const versions = ref<VersionOption[]>([])
+const loadingVersions = ref(false)
 const installSource = ref<'auto' | 'link' | 'local'>('auto')
 const selectedVersion = ref('')
 const customVersion = ref('')
@@ -124,6 +125,7 @@ let pollTimer: number | null = null
 
 const settingsData = ref<SettingsResponse | null>(null)
 const formValues = ref<Record<string, string>>({})
+const customCombobox = ref<Record<string, boolean>>({})
 const needsWorldConfirm = ref(false)
 const creating = ref(false)
 const savingSettings = ref(false)
@@ -172,18 +174,48 @@ function pickGame(id: string) {
   }
 }
 
-async function loadStep2() {
-  if (!instanceId.value) return
+function applyVersionList(vers: VersionOption[], currentVer: string) {
+  versions.value = vers
+  if (selectedVersion.value === '__custom__') return
+  const target = selectedVersion.value || currentVer || vers[0]?.id || ''
+  if (!target) return
+  if (vers.some((v) => v.id === target)) {
+    selectedVersion.value = target
+    customVersion.value = ''
+  } else if (activeAdapter.value?.setup?.allow_custom_version) {
+    selectedVersion.value = '__custom__'
+    customVersion.value = target
+  } else {
+    selectedVersion.value = vers[0]?.id || ''
+  }
+}
+
+async function fetchOfficialVersions(currentVer = '') {
+  if (!selectedGame.value) return
+  loadingVersions.value = true
   try {
-    const instInfo = await api<{ instance: { game: string; version: string } }>(`/api/instances/${instanceId.value}`)
-    selectedGame.value = instInfo.instance.game
-    const [vers, instRes] = await Promise.all([
-      api<VersionOption[]>(`/api/adapters/${selectedGame.value}/versions`),
+    const vers = await api<VersionOption[]>(`/api/adapters/${selectedGame.value}/versions`)
+    if (vers?.length) {
+      applyVersionList(vers, currentVer)
+    }
+  } catch {
+    // Keep fallback versions already populated from setup.versions.
+  } finally {
+    loadingVersions.value = false
+  }
+}
+
+async function loadStep2(): Promise<boolean> {
+  if (!instanceId.value) return false
+  try {
+    const [instInfo, instRes] = await Promise.all([
+      api<{ instance: { game: string; version: string } }>(`/api/instances/${instanceId.value}`),
       api<InstallResponse>(`/api/instances/${instanceId.value}/install`),
     ])
-    versions.value = vers || []
-    if (!selectedVersion.value) {
-      selectedVersion.value = instInfo.instance.version || vers?.[0]?.id || ''
+    selectedGame.value = instInfo.instance.game
+    const fallback = activeAdapter.value?.setup?.versions || []
+    if (versions.value.length === 0 && fallback.length > 0) {
+      applyVersionList(fallback, instInfo.instance.version)
     }
     installState.value = instRes
     if (!serverDirInput.value && instRes.server_dir_raw && instRes.server_dir_raw !== 'server') {
@@ -192,8 +224,11 @@ async function loadStep2() {
     if (instRes.installing && pollTimer === null) {
       pollTimer = window.setInterval(() => void refreshInstall(), 1000)
     }
+    void fetchOfficialVersions(instInfo.instance.version)
+    return Boolean(instRes.status?.installed)
   } catch (e) {
     emit('error', (e as Error).message)
+    return false
   }
 }
 
@@ -224,10 +259,18 @@ async function loadStep3() {
     const next: Record<string, string> = {
       save_dir: res.values?.save_dir ?? 'saves',
     }
+    const nextCustom: Record<string, boolean> = {}
     for (const f of [...(res.schema.world_fields || []), ...(res.schema.server_fields || [])]) {
-      next[f.key] = res.values?.[f.key] ?? f.default ?? ''
+      const raw = res.values?.[f.key]
+      const val = raw !== undefined && raw !== '' ? raw : (f.default ?? '')
+      next[f.key] = val
+      if (f.type === 'combobox') {
+        const opts = f.options || []
+        nextCustom[f.key] = Boolean(val) && !opts.some((o) => o.value === val)
+      }
     }
     formValues.value = next
+    customCombobox.value = nextCustom
     needsWorldConfirm.value = false
   } catch (e) {
     emit('error', (e as Error).message)
@@ -238,6 +281,17 @@ watch(
   () => props.resumeInstanceId,
   async (id) => {
     stopPoll()
+    installSource.value = 'auto'
+    selectedVersion.value = ''
+    customVersion.value = ''
+    versions.value = []
+    serverDirInput.value = ''
+    localDir.value = ''
+    steamUser.value = ''
+    steamPass.value = ''
+    installState.value = null
+    settingsData.value = null
+    customCombobox.value = {}
     if (!id) {
       instanceId.value = ''
       step.value = 1
@@ -248,8 +302,8 @@ watch(
       return
     }
     instanceId.value = id
-    await loadStep2()
-    step.value = installState.value?.status?.installed ? 3 : 2
+    const ready = await loadStep2()
+    step.value = ready ? 3 : 2
     if (step.value === 3) await loadStep3()
   },
   { immediate: true },
@@ -284,7 +338,11 @@ async function createInstanceStep() {
 
 async function startInstall() {
   if (!instanceId.value) return
-  const ver = customVersion.value.trim() || selectedVersion.value
+  const ver = selectedVersion.value === '__custom__' ? customVersion.value.trim() : selectedVersion.value
+  if (installSource.value === 'auto' && !ver) {
+    emit('error', '请先选择或填写要安装的服务端版本')
+    return
+  }
   try {
     await api(`/api/instances/${instanceId.value}/install`, {
       method: 'POST',
@@ -470,32 +528,40 @@ async function launchServer() {
 
       <form v-if="installSource === 'auto'" @submit.prevent="startInstall">
         <p v-if="activeAdapter?.setup?.version_hint" class="muted">{{ activeAdapter.setup.version_hint }}</p>
-        <div class="field-grid">
-          <div class="field">
-            <label for="wiz-ver">选择服务端版本</label>
-            <select id="wiz-ver" v-model="selectedVersion">
-              <option v-for="v in versions" :key="v.id" :value="v.id">{{ v.label }}</option>
-            </select>
+        <div class="field">
+          <div class="row" style="justify-content: space-between">
+            <label for="wiz-ver">选择服务端版本（官方版本列表）</label>
+            <button type="button" :disabled="loadingVersions" @click="fetchOfficialVersions(selectedVersion === '__custom__' ? customVersion : selectedVersion)">
+              {{ loadingVersions ? '正在获取官方列表…' : '刷新官方版本' }}
+            </button>
           </div>
-          <div v-if="activeAdapter?.setup?.allow_custom_version" class="field">
-            <label for="wiz-custom-ver">或手动指定分支 / Tag（可选）</label>
-            <input id="wiz-custom-ver" v-model="customVersion" placeholder="留空则使用左侧所选版本" />
-          </div>
+          <select id="wiz-ver" v-model="selectedVersion">
+            <option v-if="versions.length === 0" value="">正在加载版本列表…</option>
+            <option v-for="v in versions" :key="v.id" :value="v.id">{{ v.label }}</option>
+            <option v-if="activeAdapter?.setup?.allow_custom_version" value="__custom__">手动输入其他分支 / Tag…</option>
+          </select>
+        </div>
+        <div v-if="selectedVersion === '__custom__'" class="field">
+          <label for="wiz-custom-ver">手动指定分支 / Tag *</label>
+          <input id="wiz-custom-ver" v-model="customVersion" required placeholder="例如：alpha21.2 / v3.4.0 / v5.2.4" />
         </div>
         <div class="field">
           <label for="wiz-srv-dir">服务端安装路径（留空使用默认实例目录，可填其他盘符如 D:\GameServers\{{ instanceId }}）</label>
           <input id="wiz-srv-dir" v-model="serverDirInput" :placeholder="installState?.server_dir || 'server'" />
         </div>
-        <div v-if="activeAdapter?.setup?.supports_steam_auth" class="field-grid">
-          <div class="field">
-            <label for="wiz-st-user">Steam 账号（仅旧版非匿名分支需要）</label>
-            <input id="wiz-st-user" v-model="steamUser" placeholder="公开版请留空走匿名下载" autocomplete="off" />
+        <details v-if="activeAdapter?.setup?.supports_steam_auth" style="margin-bottom: 0.85rem">
+          <summary class="muted" style="cursor: pointer">高级：私有加密分支 Steam 登录（公开版与历史稳定版无需填写）</summary>
+          <div class="field-grid" style="margin-top: 0.5rem">
+            <div class="field">
+              <label for="wiz-st-user">Steam 账号</label>
+              <input id="wiz-st-user" v-model="steamUser" placeholder="公开版请留空走匿名下载" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="wiz-st-pass">Steam 密码（不落盘保存）</label>
+              <input id="wiz-st-pass" v-model="steamPass" type="password" placeholder="匿名下载请留空" autocomplete="off" />
+            </div>
           </div>
-          <div class="field">
-            <label for="wiz-st-pass">Steam 密码（不落盘保存）</label>
-            <input id="wiz-st-pass" v-model="steamPass" type="password" placeholder="匿名下载请留空" autocomplete="off" />
-          </div>
-        </div>
+        </details>
         <div class="row">
           <button type="submit" class="primary" :disabled="installState?.installing">
             {{ installState?.installing ? '正在安装中…' : installedReady ? '重新校验 / 更新服务端' : '开始下载安装服务端' }}
@@ -549,17 +615,32 @@ async function launchServer() {
             <option v-for="opt in f.options || []" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
           </select>
           <template v-else-if="f.type === 'combobox'">
-            <input
+            <select
               :id="`set-${f.key}`"
+              :value="customCombobox[f.key] ? '__custom__' : formValues[f.key]"
+              @change="(ev) => {
+                const v = (ev.target as HTMLSelectElement).value
+                needsWorldConfirm = false
+                if (v === '__custom__') {
+                  customCombobox[f.key] = true
+                  if ((f.options || []).some((o) => o.value === formValues[f.key])) formValues[f.key] = ''
+                } else {
+                  customCombobox[f.key] = false
+                  formValues[f.key] = v
+                }
+              }"
+            >
+              <option v-for="opt in f.options || []" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+              <option value="__custom__">手动输入其他名称…</option>
+            </select>
+            <input
+              v-if="customCombobox[f.key]"
               v-model="formValues[f.key]"
-              :list="`dl-${f.key}`"
               :placeholder="f.placeholder"
               :required="f.required"
+              style="margin-top: 0.35rem"
               @input="needsWorldConfirm = false"
             />
-            <datalist :id="`dl-${f.key}`">
-              <option v-for="opt in f.options || []" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-            </datalist>
           </template>
           <input
             v-else
@@ -571,6 +652,9 @@ async function launchServer() {
             @input="needsWorldConfirm = false"
           />
           <span v-if="f.help" class="muted">{{ f.help }}</span>
+          <span v-if="(f.key === 'WorldGenSize' || f.key === 'WorldGenSeed') && formValues.game_world && formValues.game_world !== 'RWG'" class="muted">
+            当前地图为 <code>{{ formValues.game_world }}</code>，此项仅选择 RWG 随机地图时生效
+          </span>
         </div>
         <div class="field">
           <label for="set-save-dir">存档目录（可填绝对路径放到其他磁盘）</label>

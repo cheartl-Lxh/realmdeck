@@ -2,6 +2,8 @@ package sevendtd
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -127,5 +129,48 @@ func TestSevenDTDLocalImportAndSettingsRoundTrip(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("ListWorlds missing %q in %s", want, joined)
 		}
+	}
+}
+
+func TestSevenDTDListVersionsFromSteamCMDAPIAndFallback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"data": {
+				"294420": {
+					"depots": {
+						"branches": {
+							"public": {"buildid": "27247313", "timeupdated": "1796839274"},
+							"v3.4.0": {"buildid": "26310339", "description": "Version 3.4.0 Stable", "timeupdated": "1793638791"},
+							"v3.5.0": {"buildid": "27247313", "description": "Version 3.5.0 Stable", "timeupdated": "1796838417"},
+							"latest_experimental": {"buildid": "27247313", "description": "Unstable build", "timeupdated": "1796839274"},
+							"secret_qa": {"buildid": "123", "pwdrequired": "1"}
+						}
+					}
+				}
+			}
+		}`))
+	}))
+	defer srv.Close()
+
+	ad := &Adapter{AppInfoAPIURL: srv.URL, HTTPClient: srv.Client()}
+	vers, err := ad.ListVersions(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vers) != 4 {
+		t.Fatalf("expected 4 public/non-password branches, got %d: %+v", len(vers), vers)
+	}
+	if vers[0].ID != "public" || vers[1].ID != "v3.5.0" || vers[2].ID != "v3.4.0" || vers[3].ID != "latest_experimental" {
+		t.Fatalf("unexpected branch ordering: %+v", vers)
+	}
+	if !strings.Contains(vers[2].Label, "26310339") {
+		t.Fatalf("expected build id in label: %+v", vers[2])
+	}
+
+	// Fallback returns built-in spec versions on unreachable server.
+	fb := &Adapter{AppInfoAPIURL: "http://127.0.0.1:1"}
+	versFB, err := fb.ListVersions(context.Background())
+	if err != nil || len(versFB) < 5 {
+		t.Fatalf("expected rich fallback versions, got len=%d err=%v", len(versFB), err)
 	}
 }

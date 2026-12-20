@@ -17,7 +17,7 @@ import (
 	"github.com/cheartl-Lxh/realmdeck/internal/installer"
 )
 
-const defaultReleasesAPI = "https://api.github.com/repos/Pryaxis/TShock/releases?per_page=8"
+const defaultReleasesAPI = "https://api.github.com/repos/Pryaxis/TShock/releases?per_page=15"
 
 type ghRelease struct {
 	TagName    string    `json:"tag_name"`
@@ -48,7 +48,9 @@ func (a *Adapter) CheckInstalled(inst *config.Instance, instDir string) adapter.
 }
 
 func (a *Adapter) ListVersions(ctx context.Context) ([]adapter.VersionOption, error) {
-	releases, err := a.fetchReleases(ctx)
+	qCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	releases, err := a.fetchReleases(qCtx)
 	if err != nil || len(releases) == 0 {
 		return a.Spec().Setup.Versions, nil
 	}
@@ -62,6 +64,9 @@ func (a *Adapter) ListVersions(ctx context.Context) ([]adapter.VersionOption, er
 		label := r.TagName
 		if r.Name != "" && r.Name != r.TagName {
 			label = fmt.Sprintf("%s (%s)", r.TagName, r.Name)
+		}
+		if r.Prerelease {
+			label += " [测试版]"
 		}
 		opts = append(opts, adapter.VersionOption{ID: r.TagName, Label: label})
 	}
@@ -227,15 +232,18 @@ func pickReleaseAsset(releases []ghRelease, version, goos, goarch string) (ghAss
 	} else if goos == "darwin" {
 		osToken = "osx"
 	}
-	archToken := goarch
+	archTokens := []string{goarch}
 	if goarch == "amd64" {
-		archToken = "x64"
+		// TShock 6.x uses -x64- while TShock 5.x (e.g. v5.2.4) uses -amd64-.
+		archTokens = []string{"x64", "amd64"}
 	}
-	needle := "-" + osToken + "-" + archToken + "-"
-	for _, a := range chosen.Assets {
-		lower := strings.ToLower(a.Name)
-		if strings.Contains(lower, needle) && strings.HasSuffix(lower, ".zip") {
-			return a, chosen.TagName, nil
+	for _, archToken := range archTokens {
+		needle := "-" + osToken + "-" + archToken + "-"
+		for _, a := range chosen.Assets {
+			lower := strings.ToLower(a.Name)
+			if strings.Contains(lower, needle) && strings.HasSuffix(lower, ".zip") {
+				return a, chosen.TagName, nil
+			}
 		}
 	}
 	return ghAsset{}, "", fmt.Errorf("no %s/%s zip asset found in TShock %s", goos, goarch, chosen.TagName)

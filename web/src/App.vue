@@ -99,7 +99,7 @@ const createDialog = ref<HTMLDialogElement | null>(null)
 const rollbackDialog = ref<HTMLDialogElement | null>(null)
 const worldDialog = ref<HTMLDialogElement | null>(null)
 
-const newInst = ref({ id: '', display_name: '', game: '7dtd', game_world: 'Redeker City', game_name: 'MyRWG01' })
+const newInst = ref({ id: '', display_name: '', game: '7dtd', game_world: 'Navezgane', game_name: 'MyWorld01' })
 const pendingRollback = ref('')
 const editWorld = ref({ id: '', game_world: '', game_name: '', old_world: '', old_name: '' })
 const worldChangeNeedsConfirm = ref(false)
@@ -137,8 +137,8 @@ function fmtPorts(raw: string): string {
 
 function onNewGameChange() {
   if (newInst.value.game === '7dtd') {
-    newInst.value.game_world = 'Redeker City'
-    newInst.value.game_name = 'MyRWG01'
+    newInst.value.game_world = 'Navezgane'
+    newInst.value.game_name = 'MyWorld01'
   } else {
     newInst.value.game_world = ''
     newInst.value.game_name = 'MyWorld'
@@ -211,7 +211,7 @@ async function onCreateInstance() {
     createDialog.value?.close()
     notice.value = `已创建实例 ${newInst.value.id} 并自动分配不冲突端口。`
     selectedId.value = newInst.value.id
-    newInst.value = { id: '', display_name: '', game: '7dtd', game_world: 'Redeker City', game_name: 'MyRWG01' }
+    newInst.value = { id: '', display_name: '', game: '7dtd', game_world: 'Navezgane', game_name: 'MyWorld01' }
     await loadAll()
   } catch (e) {
     errMsg.value = (e as Error).message

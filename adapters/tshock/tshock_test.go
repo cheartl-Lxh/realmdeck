@@ -280,3 +280,22 @@ func TestResolveCommandAndPlayerActions(t *testing.T) {
 		t.Fatal("expected unsupported whitelist action error")
 	}
 }
+
+
+func TestPickReleaseAssetSupportsBothX64AndAmd64(t *testing.T) {
+	releases := []ghRelease{
+		{
+			TagName: "v5.2.4",
+			Assets: []ghAsset{
+				{Name: "TShock-5.2.4-for-Terraria-1.4.4.9-win-amd64-Release.zip"},
+				{Name: "TShock-5.2.4-for-Terraria-1.4.4.9-linux-amd64-Release.zip"},
+			},
+		},
+	}
+	if a, tag, err := pickReleaseAsset(releases, "v5.2.4", "windows", "amd64"); err != nil || tag != "v5.2.4" || !strings.Contains(a.Name, "win-amd64") {
+		t.Fatalf("expected v5.2.4 windows/amd64 match, got %+v tag=%q err=%v", a, tag, err)
+	}
+	if a, tag, err := pickReleaseAsset(releases, "v5.2.4", "linux", "amd64"); err != nil || tag != "v5.2.4" || !strings.Contains(a.Name, "linux-amd64") {
+		t.Fatalf("expected v5.2.4 linux/amd64 match, got %+v tag=%q err=%v", a, tag, err)
+	}
+}

@@ -10,6 +10,7 @@ import (
 type Adapter struct {
 	TelnetPasswordFn    func(inst *config.Instance, instDir string) string
 	SteamCMDDownloadURL string
+	AppInfoAPIURL       string
 	HTTPClient          *http.Client
 }
 
@@ -86,11 +87,18 @@ func (a *Adapter) Spec() adapter.Spec {
 			SupportsAutoInstall: true,
 			SupportsLocalImport: true,
 			AllowCustomVersion:  true,
-			VersionHint:         "默认 public 为正式版；旧版或特殊分支可填写分支名（如 alpha21.2），部分旧分支需填写 Steam 账号。",
+			VersionHint:         "默认拉取官方分支列表（如 public、v3.5.0、v3.4.0、alpha21.2 等）；公开版与历史稳定版均支持匿名下载，无需登录 Steam。",
 			LocalImportHint:     "若本机已有干净的七日杀服务端目录（含 7DaysToDieServer.exe / .x86_64），可直接导入免重下 ~15GB。",
 			SupportsSteamAuth:   true,
 			Versions: []adapter.VersionOption{
 				{ID: "public", Label: "正式版 (public)", Description: "当前最新稳定公开版"},
+				{ID: "v3.5.0", Label: "v3.5.0 (Version 3.5.0 Stable)", Description: "3.5 稳定版"},
+				{ID: "v3.4.0", Label: "v3.4.0 (Version 3.4.0 Stable)", Description: "3.4 稳定版"},
+				{ID: "v3.3.0", Label: "v3.3.0 (Version 3.3.0 Stable)", Description: "3.3 稳定版"},
+				{ID: "v3.2.0", Label: "v3.2.0 (Version 3.2.0 Stable)", Description: "3.2 稳定版"},
+				{ID: "v2.6", Label: "v2.6 (Version 2.6 Stable)", Description: "2.6 稳定版"},
+				{ID: "v1.4", Label: "v1.4 (Version 1.4 Stable)", Description: "1.4 稳定版"},
+				{ID: "alpha21.2", Label: "alpha21.2 (Alpha 21.2 Stable)", Description: "A21 稳定版"},
 				{ID: "latest_experimental", Label: "实验版 (latest_experimental)", Description: "最新测试分支"},
 			},
 			WorldFields: []adapter.FieldSpec{

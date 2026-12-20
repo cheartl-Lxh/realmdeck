@@ -96,6 +96,7 @@ func (a *Adapter) Spec() adapter.Spec {
 				{ID: "v6.2.1", Label: "v6.2.1 (Terraria 1.4.5.8)", Description: "TShock 6.2.1"},
 				{ID: "v6.1.0", Label: "v6.1.0 (Terraria 1.4.5.6)", Description: "TShock 6.1.0"},
 				{ID: "v6.0.0", Label: "v6.0.0 (Terraria 1.4.5.5)", Description: "TShock 6.0.0"},
+				{ID: "v5.2.4", Label: "v5.2.4 (Terraria 1.4.4.9)", Description: "TShock 5.2.4"},
 			},
 			WorldFields: []adapter.FieldSpec{
 				{Key: "game_name", Label: "世界名称（对应 .wld 文件）", Type: "text", Default: "MyWorld", Placeholder: "MyWorld", Required: true},

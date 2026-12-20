@@ -3,7 +3,9 @@ package sevendtd
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cheartl-Lxh/realmdeck/internal/adapter"
 	"github.com/cheartl-Lxh/realmdeck/internal/config"
@@ -19,8 +22,9 @@ import (
 )
 
 const (
-	steamCMDWinURL   = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip"
-	steamCMDLinuxURL = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz"
+	steamCMDWinURL       = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip"
+	steamCMDLinuxURL     = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz"
+	defaultAppInfoAPIURL = "https://api.steamcmd.net/v1/info/" + AppID
 )
 
 var (
@@ -54,8 +58,118 @@ func (a *Adapter) CheckInstalled(inst *config.Instance, instDir string) adapter.
 	}
 }
 
-func (a *Adapter) ListVersions(_ context.Context) ([]adapter.VersionOption, error) {
-	return a.Spec().Setup.Versions, nil
+type steamBranchInfo struct {
+	BuildID     json.RawMessage `json:"buildid"`
+	Description string          `json:"description"`
+	PwdRequired json.RawMessage `json:"pwdrequired"`
+	TimeUpdated json.RawMessage `json:"timeupdated"`
+}
+
+func rawJSONString(raw json.RawMessage) string {
+	s := strings.TrimSpace(string(raw))
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		var out string
+		if json.Unmarshal(raw, &out) == nil {
+			return out
+		}
+	}
+	return s
+}
+
+func (a *Adapter) ListVersions(ctx context.Context) ([]adapter.VersionOption, error) {
+	qCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+
+	apiURL := a.AppInfoAPIURL
+	if apiURL == "" {
+		apiURL = defaultAppInfoAPIURL
+	}
+	client := a.HTTPClient
+	if client == nil {
+		client = http.DefaultClient
+	}
+	req, err := http.NewRequestWithContext(qCtx, http.MethodGet, apiURL, nil)
+	if err != nil {
+		return a.Spec().Setup.Versions, nil
+	}
+	req.Header.Set("User-Agent", "RealmDeck/0.5")
+	resp, err := client.Do(req)
+	if err != nil {
+		return a.Spec().Setup.Versions, nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return a.Spec().Setup.Versions, nil
+	}
+
+	var payload struct {
+		Data map[string]struct {
+			Depots struct {
+				Branches map[string]steamBranchInfo `json:"branches"`
+			} `json:"depots"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return a.Spec().Setup.Versions, nil
+	}
+	branches := payload.Data[AppID].Depots.Branches
+	if len(branches) == 0 {
+		return a.Spec().Setup.Versions, nil
+	}
+
+	type ranked struct {
+		opt     adapter.VersionOption
+		updated int64
+		rank    int
+	}
+	var items []ranked
+	for name, b := range branches {
+		if name == "" || rawJSONString(b.PwdRequired) == "1" || rawJSONString(b.PwdRequired) == "true" {
+			continue
+		}
+		buildID := rawJSONString(b.BuildID)
+		upd, _ := strconv.ParseInt(rawJSONString(b.TimeUpdated), 10, 64)
+		desc := strings.TrimSpace(b.Description)
+		label := name
+		rank := 1
+		switch name {
+		case "public":
+			rank = 0
+			label = "正式版 (public)"
+		case "latest_experimental":
+			rank = 2
+			label = "实验版 (latest_experimental)"
+		default:
+			if desc != "" {
+				label = fmt.Sprintf("%s — %s", name, desc)
+			}
+		}
+		if buildID != "" {
+			label += fmt.Sprintf(" [Build %s]", buildID)
+		}
+		items = append(items, ranked{
+			opt:     adapter.VersionOption{ID: name, Label: label, Description: desc},
+			updated: upd,
+			rank:    rank,
+		})
+	}
+	if len(items) == 0 {
+		return a.Spec().Setup.Versions, nil
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].rank != items[j].rank {
+			return items[i].rank < items[j].rank
+		}
+		if items[i].updated != items[j].updated {
+			return items[i].updated > items[j].updated
+		}
+		return items[i].opt.ID > items[j].opt.ID
+	})
+	out := make([]adapter.VersionOption, 0, len(items))
+	for _, it := range items {
+		out = append(out, it.opt)
+	}
+	return out, nil
 }
 
 func (a *Adapter) InstallServer(ctx context.Context, inst *config.Instance, instDir string, opts adapter.InstallOptions, progress func(pct int, msg string)) error {

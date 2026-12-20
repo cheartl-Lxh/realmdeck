@@ -132,6 +132,7 @@ input, select {
   padding: 0.45rem 0.65rem; border-radius: 6px; border: 1px solid var(--border);
   background: var(--bg); color: var(--text);
 }
+select option { background: var(--surface); color: var(--text); }
 
 .login-wrap { max-width: 400px; margin: 12vh auto 0; }
 .pill {
