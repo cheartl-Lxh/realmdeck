@@ -18,7 +18,7 @@ func (a *Adapter) restClient(inst *config.Instance, instDir string) (*RestClient
 	if inst.Ports.WebDashboardTCP <= 0 {
 		return nil, fmt.Errorf("tshock REST API port disabled")
 	}
-	cfgPath := filepath.Join(instDir, "server", "tshock", "config.json")
+	cfgPath := filepath.Join(inst.ResolvedServerDir(instDir), "tshock", "config.json")
 	token := ReadRestToken(cfgPath)
 	return &RestClient{
 		BaseURL: fmt.Sprintf("http://127.0.0.1:%d", inst.Ports.WebDashboardTCP),
@@ -35,7 +35,7 @@ func binaryCandidates() []string {
 }
 
 func (a *Adapter) ResolveCommand(inst *config.Instance, instDir string) (string, []string, string, error) {
-	srvDir := filepath.Join(instDir, "server")
+	srvDir := inst.ResolvedServerDir(instDir)
 	bin := ""
 	for _, c := range binaryCandidates() {
 		p := filepath.Join(srvDir, c)
@@ -48,7 +48,7 @@ func (a *Adapter) ResolveCommand(inst *config.Instance, instDir string) (string,
 		return "", nil, "", fmt.Errorf("TShock server executable not found in %s", srvDir)
 	}
 
-	saveRoot := filepath.Join(instDir, inst.SaveDir)
+	saveRoot := inst.ResolvedSaveDir(instDir)
 	args := []string{
 		"-configpath", filepath.Join(srvDir, "tshock"),
 		"-worldpath", saveRoot,
@@ -80,20 +80,21 @@ func (a *Adapter) ResolveCommand(inst *config.Instance, instDir string) (string,
 }
 
 func (a *Adapter) PreStart(inst *config.Instance, dirs adapter.InstanceDirs, _ time.Time) ([]adapter.RuntimeEvent, error) {
+	srvDir := inst.ResolvedServerDir(dirs.InstDir)
 	for _, dir := range []string{
 		dirs.SaveRoot,
-		filepath.Join(dirs.InstDir, "server", "tshock"),
+		filepath.Join(srvDir, "tshock"),
 		filepath.Join(dirs.InstDir, "logs"),
 	} {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return nil, fmt.Errorf("mkdir %s: %w", dir, err)
 		}
 	}
-	cfgPath := filepath.Join(dirs.InstDir, "server", "tshock", "config.json")
+	cfgPath := filepath.Join(srvDir, "tshock", "config.json")
 	if _, err := EnsureConfig(cfgPath, inst); err != nil {
 		return nil, err
 	}
-	synced, removed, err := SyncPlugins(dirs.InstDir, filepath.Join(dirs.InstDir, "server", "ServerPlugins"))
+	synced, removed, err := SyncPlugins(dirs.InstDir, filepath.Join(srvDir, "ServerPlugins"))
 	if err != nil {
 		return nil, err
 	}
@@ -149,8 +150,8 @@ func (a *Adapter) GracefulStop(ctx context.Context, inst *config.Instance, instD
 	return rc.Shutdown(ctx, true)
 }
 
-func (a *Adapter) NewLogPoller(_ *config.Instance, dirs adapter.InstanceDirs) func(now time.Time) []adapter.RuntimeEvent {
-	return NewLogWatcher(dirs.InstDir).Poll
+func (a *Adapter) NewLogPoller(inst *config.Instance, dirs adapter.InstanceDirs) func(now time.Time) []adapter.RuntimeEvent {
+	return NewLogWatcherIn(dirs.InstDir, inst.ResolvedServerDir(dirs.InstDir)).Poll
 }
 
 func (a *Adapter) OnlineCount(ctx context.Context, inst *config.Instance, instDir string) (int, error) {

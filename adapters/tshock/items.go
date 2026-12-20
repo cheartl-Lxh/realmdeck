@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/cheartl-Lxh/realmdeck/internal/adapter"
+	"github.com/cheartl-Lxh/realmdeck/internal/config"
 )
 
 type jsonItem struct {
@@ -43,7 +44,7 @@ var builtinItems = []adapter.ItemEntry{
 }
 
 // BuildItemCatalog merges the built-in core Terraria catalog with optional items.json overrides.
-func (a *Adapter) BuildItemCatalog(instDir string) ([]adapter.ItemEntry, error) {
+func (a *Adapter) BuildItemCatalog(inst *config.Instance, instDir string) ([]adapter.ItemEntry, error) {
 	byID := make(map[string]adapter.ItemEntry, len(builtinItems))
 	order := make([]string, 0, len(builtinItems))
 	for _, it := range builtinItems {
@@ -51,7 +52,7 @@ func (a *Adapter) BuildItemCatalog(instDir string) ([]adapter.ItemEntry, error) 
 		order = append(order, it.ItemID)
 	}
 	for _, p := range []string{
-		filepath.Join(instDir, "server", "items.json"),
+		filepath.Join(inst.ResolvedServerDir(instDir), "items.json"),
 		filepath.Join(instDir, "cache", "items.json"),
 	} {
 		raw, err := os.ReadFile(p)
@@ -93,7 +94,7 @@ func (a *Adapter) BuildItemCatalog(instDir string) ([]adapter.ItemEntry, error) 
 }
 
 // ResolveIconFile serves optional loose item icons from <instDir>/cache/item_icons/.
-func (a *Adapter) ResolveIconFile(instDir, filename string) (string, error) {
+func (a *Adapter) ResolveIconFile(_ *config.Instance, instDir, filename string) (string, error) {
 	base := filepath.Base(filename)
 	if filename == "" || base != filename || base == "." || base == ".." || strings.ContainsAny(filename, `/\:`) {
 		return "", fmt.Errorf("invalid icon filename %q", filename)

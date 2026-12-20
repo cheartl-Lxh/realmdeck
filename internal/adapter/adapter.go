@@ -217,8 +217,8 @@ type PlayerController interface {
 
 // ItemCatalogProvider builds searchable item catalogs and serves optional loose icon files.
 type ItemCatalogProvider interface {
-	BuildItemCatalog(instDir string) ([]ItemEntry, error)
-	ResolveIconFile(instDir, filename string) (string, error)
+	BuildItemCatalog(inst *config.Instance, instDir string) ([]ItemEntry, error)
+	ResolveIconFile(inst *config.Instance, instDir, filename string) (string, error)
 }
 
 // InventoryProvider exposes optional player inventory inspection.
@@ -237,9 +237,10 @@ type InstallStatus struct {
 
 // InstallOptions carries transient setup parameters (credentials stay in memory only).
 type InstallOptions struct {
-	Source    string `json:"source"` // auto | local
+	Source    string `json:"source"` // auto | local | link
 	Version   string `json:"version"`
 	LocalDir  string `json:"local_dir"`
+	ServerDir string `json:"server_dir,omitempty"`
 	DataDir   string `json:"-"`
 	SteamUser string `json:"steam_user,omitempty"`
 	SteamPass string `json:"steam_pass,omitempty"`

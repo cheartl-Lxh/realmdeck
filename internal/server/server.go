@@ -211,6 +211,8 @@ func (s *Server) handleCreateInstance(w http.ResponseWriter, r *http.Request, se
 		DisplayName string `json:"display_name"`
 		Game        string `json:"game"`
 		Version     string `json:"version"`
+		ServerDir   string `json:"server_dir"`
+		SaveDir     string `json:"save_dir"`
 		GameWorld   string `json:"game_world"`
 		GameName    string `json:"game_name"`
 	}
@@ -257,14 +259,23 @@ func (s *Server) handleCreateInstance(w http.ResponseWriter, r *http.Request, se
 		req.DisplayName = req.ID
 	}
 
+	serverDir := strings.TrimSpace(req.ServerDir)
+	if serverDir == "" {
+		serverDir = "server"
+	}
+	saveDir := strings.TrimSpace(req.SaveDir)
+	if saveDir == "" {
+		saveDir = "saves"
+	}
+
 	inst := &config.Instance{
 		SchemaVersion: config.SchemaVersion,
 		ID:            req.ID,
 		DisplayName:   req.DisplayName,
 		Game:          req.Game,
 		Version:       req.Version,
-		ServerDir:     "server",
-		SaveDir:       "saves",
+		ServerDir:     serverDir,
+		SaveDir:       saveDir,
 		GameWorld:     req.GameWorld,
 		GameName:      req.GameName,
 		Ports:         allocated,

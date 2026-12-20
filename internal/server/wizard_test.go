@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -142,5 +143,81 @@ func TestWizardInstallAndSettingsEndToEnd(t *testing.T) {
 	inst, _ := config.LoadInstance(filepath.Join(dataDir, "instances", "wiz-ts", config.InstanceFilename))
 	if inst.Version != "v6.2.1" || inst.GameName != "WizWorld" || inst.Guard.MemoryThresholdMB != 2048 {
 		t.Fatalf("persisted instance mismatch: %+v", inst)
+	}
+}
+
+func TestWizardLinkExistingDirAndCustomSavePath(t *testing.T) {
+	dataDir := t.TempDir()
+	st, err := db.Open(filepath.Join(dataDir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	srv := New(dataDir, "127.0.0.1:18080", "0.5.0-m2", st, sevendtd.NewAdapter(), tshock.NewAdapter())
+	srv.Probe = func(int) bool { return true }
+	srv.MinFreeBytes = 1024
+	_, do := loginTestServer(t, dataDir, srv)
+
+	if r := do(http.MethodPost, "/api/instances", bytes.NewBufferString(`{"id":"link-7d","game":"7dtd"}`), "application/json"); r.Code != http.StatusCreated {
+		t.Fatalf("create failed: %d %s", r.Code, r.Body.String())
+	}
+
+	// Prepare an external local 7dtd directory and link it without copying.
+	extServer := t.TempDir()
+	binName := "7DaysToDieServer.x86_64"
+	if runtime.GOOS == "windows" {
+		binName = "7DaysToDieServer.exe"
+	}
+	_ = os.WriteFile(filepath.Join(extServer, binName), []byte("external-exe"), 0o750)
+	_ = os.WriteFile(filepath.Join(extServer, "serverconfig.xml"), []byte("<ServerSettings>\n</ServerSettings>\n"), 0o640)
+
+	body, _ := json.Marshal(map[string]string{
+		"source":    "link",
+		"local_dir": extServer,
+	})
+	if r := do(http.MethodPost, "/api/instances/link-7d/install", bytes.NewReader(body), "application/json"); r.Code != http.StatusAccepted {
+		t.Fatalf("link install failed: %d %s", r.Code, r.Body.String())
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	linked := false
+	for time.Now().Before(deadline) {
+		r := do(http.MethodGet, "/api/instances/link-7d/install", nil, "")
+		if strings.Contains(r.Body.String(), `"installed":true`) && strings.Contains(r.Body.String(), `"status":"succeeded"`) {
+			linked = true
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !linked {
+		t.Fatalf("link install did not finish: %s", do(http.MethodGet, "/api/instances/link-7d/install", nil, "").Body.String())
+	}
+
+	// Customize save_dir to an external directory and verify snapshot uses it.
+	extSave := t.TempDir()
+	_ = os.WriteFile(filepath.Join(extSave, "main.ttw"), []byte("ext-save"), 0o640)
+	setBody, _ := json.Marshal(map[string]any{
+		"values": map[string]string{
+			"game_world": "Navezgane",
+			"game_name":  "LinkedWorld",
+			"save_dir":   extSave,
+			"ServerName": "Linked 7DTD",
+		},
+	})
+	if r := do(http.MethodPut, "/api/instances/link-7d/settings", bytes.NewReader(setBody), "application/json"); r.Code != http.StatusOK {
+		t.Fatalf("update settings with custom save_dir failed: %d %s", r.Code, r.Body.String())
+	}
+	if r := do(http.MethodPost, "/api/instances/link-7d/snapshots", nil, ""); r.Code != http.StatusCreated {
+		t.Fatalf("snapshot on custom save_dir failed: %d %s", r.Code, r.Body.String())
+	}
+	inst, _ := config.LoadInstance(filepath.Join(dataDir, "instances", "link-7d", config.InstanceFilename))
+	if inst.ServerDir != filepath.Clean(extServer) || inst.SaveDir != filepath.Clean(extSave) {
+		t.Fatalf("custom dirs not persisted: %+v", inst)
+	}
+	// Ensure external serverconfig.xml was updated directly (zero copy).
+	xmlRaw, _ := os.ReadFile(filepath.Join(extServer, "serverconfig.xml"))
+	if !strings.Contains(string(xmlRaw), `Linked 7DTD`) {
+		t.Fatalf("expected external serverconfig.xml updated, got:\n%s", string(xmlRaw))
 	}
 }

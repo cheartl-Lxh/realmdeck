@@ -157,7 +157,7 @@ func (s *Server) preStartCheck(id string, ad adapter.Adapter, inst *config.Insta
 }
 
 func (s *Server) startInstance(ctx context.Context, id string, fromCrash bool) (int, error) {
-	yamlPath, saveRoot, _, err := s.instancePaths(id)
+	yamlPath, _, _, err := s.instancePaths(id)
 	if err != nil {
 		return 0, err
 	}
@@ -166,6 +166,7 @@ func (s *Server) startInstance(ctx context.Context, id string, fromCrash bool) (
 	if err != nil {
 		return 0, err
 	}
+	saveRoot := inst.ResolvedSaveDir(instDir)
 	rt := s.getRuntime(id)
 	rt.mu.Lock()
 	if rt.mgr != nil {
@@ -456,7 +457,7 @@ func (s *Server) evalGuardOnce(ctx context.Context, id string, ad adapter.Adapte
 	}
 }
 
-func (s *Server) maybeScheduledSnapshot(ctx context.Context, id string, ad adapter.Adapter, instDir, saveRoot string) {
+func (s *Server) maybeScheduledSnapshot(ctx context.Context, id string, ad adapter.Adapter, instDir, _ string) {
 	yamlPath, _, bakRoot, err := s.instancePaths(id)
 	if err != nil {
 		return
@@ -465,6 +466,7 @@ func (s *Server) maybeScheduledSnapshot(ctx context.Context, id string, ad adapt
 	if err != nil || inst.Backup.IntervalHours <= 0 {
 		return
 	}
+	saveRoot := inst.ResolvedSaveDir(instDir)
 	now := s.now()
 	interval := time.Duration(inst.Backup.IntervalHours) * time.Hour
 	if s.ScheduledSnapshotIntervalOverride > 0 {

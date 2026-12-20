@@ -39,9 +39,18 @@ export interface SetupSpec {
   server_fields?: FieldSpec[]
 }
 
+export interface PortSpecInfo {
+  name: string
+  protocol: string
+  default_port: number
+  count: number
+}
+
 export interface AdapterInfo {
   id: string
   name: string
+  ports?: PortSpecInfo[]
+  runtimes?: string[]
   setup?: SetupSpec
 }
 
@@ -54,6 +63,10 @@ interface InstallResponse {
   }
   installing: boolean
   message: string
+  server_dir?: string
+  save_dir?: string
+  server_dir_raw?: string
+  server_dir_free_bytes?: number
   job?: {
     id: number
     status: string
@@ -67,6 +80,8 @@ interface SettingsResponse {
   ports: Record<string, number>
   values: Record<string, string>
   version: string
+  server_dir?: string
+  save_dir?: string
   instance: {
     id: string
     display_name: string
@@ -97,9 +112,10 @@ const displayName = ref('')
 const customId = ref('')
 
 const versions = ref<VersionOption[]>([])
-const installSource = ref<'auto' | 'local'>('auto')
+const installSource = ref<'auto' | 'link' | 'local'>('auto')
 const selectedVersion = ref('')
 const customVersion = ref('')
+const serverDirInput = ref('')
 const localDir = ref('')
 const steamUser = ref('')
 const steamPass = ref('')
@@ -123,6 +139,23 @@ function suggestId(game: string): string {
     if (!props.existingIds.includes(candidate)) return candidate
   }
   return `${prefix}-${Date.now().toString().slice(-4)}`
+}
+
+function fmtBytes(n?: number): string {
+  if (!n) return '-'
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`
+  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB`
+  return `${(n / 1024).toFixed(0)} KB`
+}
+
+function fmtDefaultPorts(ad: AdapterInfo): string {
+  const parts: string[] = []
+  for (const p of ad.ports || []) {
+    if (!p.default_port) continue
+    if (p.count > 1) parts.push(`${p.protocol.toUpperCase()} ${p.default_port}-${p.default_port + p.count - 1}`)
+    else parts.push(`${p.protocol.toUpperCase()} ${p.default_port}`)
+  }
+  return parts.join(' · ')
 }
 
 function stopPoll() {
@@ -153,6 +186,9 @@ async function loadStep2() {
       selectedVersion.value = instInfo.instance.version || vers?.[0]?.id || ''
     }
     installState.value = instRes
+    if (!serverDirInput.value && instRes.server_dir_raw && instRes.server_dir_raw !== 'server') {
+      serverDirInput.value = instRes.server_dir_raw
+    }
     if (instRes.installing && pollTimer === null) {
       pollTimer = window.setInterval(() => void refreshInstall(), 1000)
     }
@@ -185,7 +221,9 @@ async function loadStep3() {
   try {
     const res = await api<SettingsResponse>(`/api/instances/${instanceId.value}/settings`)
     settingsData.value = res
-    const next: Record<string, string> = {}
+    const next: Record<string, string> = {
+      save_dir: res.values?.save_dir ?? 'saves',
+    }
     for (const f of [...(res.schema.world_fields || []), ...(res.schema.server_fields || [])]) {
       next[f.key] = res.values?.[f.key] ?? f.default ?? ''
     }
@@ -253,13 +291,20 @@ async function startInstall() {
       body: JSON.stringify({
         source: installSource.value,
         version: ver,
+        server_dir: serverDirInput.value.trim(),
         local_dir: localDir.value.trim(),
         steam_user: steamUser.value.trim(),
         steam_pass: steamPass.value,
       }),
     })
     steamPass.value = ''
-    emit('notify', installSource.value === 'local' ? '正在导入本地服务端目录…' : '已启动服务端下载任务…')
+    const msg =
+      installSource.value === 'link'
+        ? '已关联本机服务端目录…'
+        : installSource.value === 'local'
+          ? '正在导入本地服务端目录…'
+          : '已启动服务端下载任务…'
+    emit('notify', msg)
     await refreshInstall()
     stopPoll()
     pollTimer = window.setInterval(() => void refreshInstall(), 1000)
@@ -362,27 +407,35 @@ async function launchServer() {
         >
           <strong>{{ ad.name }}</strong>
           <span class="muted">{{ ad.setup?.summary || ad.id }}</span>
+          <span v-if="fmtDefaultPorts(ad)" class="muted"><code>{{ fmtDefaultPorts(ad) }}</code></span>
         </button>
       </div>
-      <div class="field-grid">
-        <div class="field">
-          <label for="wiz-display">服务器昵称</label>
-          <input id="wiz-display" v-model="displayName" placeholder="例如：周末和朋友开荒服" />
-        </div>
-        <div class="field">
-          <label for="wiz-id">实例短 ID（小写字母/数字/-/_）*</label>
+      <div class="field">
+        <label for="wiz-display">给这个服务器起个名字</label>
+        <input id="wiz-display" v-model="displayName" placeholder="例如：周末和朋友开荒服（可随时改）" />
+      </div>
+      <details style="margin-bottom: 0.85rem">
+        <summary class="muted" style="cursor: pointer">高级：自定义实例短 ID（默认自动生成：<code>{{ customId }}</code>）</summary>
+        <div class="field" style="margin-top: 0.5rem">
+          <label for="wiz-id">实例短 ID（小写字母/数字/-/_，创建后不可改）*</label>
           <input id="wiz-id" v-model="customId" required autocorrect="off" autocapitalize="none" spellcheck="false" />
         </div>
-      </div>
+      </details>
       <button type="submit" class="primary" :disabled="creating">{{ creating ? '创建中…' : '创建实例并前往下载服务端 →' }}</button>
     </form>
 
-    <!-- Step 2: Version & Server install / local import -->
+    <!-- Step 2: Version & Server install / link / local import -->
     <div v-else-if="step === 2">
       <div v-if="installState" class="banner" :class="{ ok: installedReady, error: installState.job?.status === 'failed' }">
-        <strong>{{ installState.status.message }}</strong>
-        <span v-if="installState.status.executable"> · <code>{{ installState.status.executable }}</code></span>
-        <span v-else-if="installState.status.missing_hint"> — {{ installState.status.missing_hint }}</span>
+        <div>
+          <strong>{{ installState.status.message }}</strong>
+          <span v-if="installState.status.executable"> · <code>{{ installState.status.executable }}</code></span>
+          <span v-else-if="installState.status.missing_hint"> — {{ installState.status.missing_hint }}</span>
+        </div>
+        <div class="muted" style="margin-top: 0.25rem">
+          当前服务端路径：<code>{{ installState.server_dir }}</code>
+          <span v-if="installState.server_dir_free_bytes">（目标盘剩余 {{ fmtBytes(installState.server_dir_free_bytes) }}）</span>
+        </div>
       </div>
 
       <div v-if="installState?.installing || installState?.job" style="margin-bottom: 1rem">
@@ -403,9 +456,15 @@ async function launchServer() {
         <button
           v-if="activeAdapter?.setup?.supports_local_import !== false"
           type="button"
+          :class="{ primary: installSource === 'link' }"
+          @click="installSource = 'link'"
+        >直接关联本机目录（零拷贝）</button>
+        <button
+          v-if="activeAdapter?.setup?.supports_local_import !== false"
+          type="button"
           :class="{ primary: installSource === 'local' }"
           @click="installSource = 'local'"
-        >导入本机已有服务端</button>
+        >复制导入本机目录</button>
         <button type="button" @click="refreshInstall">重新检测服务端</button>
       </div>
 
@@ -422,6 +481,10 @@ async function launchServer() {
             <label for="wiz-custom-ver">或手动指定分支 / Tag（可选）</label>
             <input id="wiz-custom-ver" v-model="customVersion" placeholder="留空则使用左侧所选版本" />
           </div>
+        </div>
+        <div class="field">
+          <label for="wiz-srv-dir">服务端安装路径（留空使用默认实例目录，可填其他盘符如 D:\GameServers\{{ instanceId }}）</label>
+          <input id="wiz-srv-dir" v-model="serverDirInput" :placeholder="installState?.server_dir || 'server'" />
         </div>
         <div v-if="activeAdapter?.setup?.supports_steam_auth" class="field-grid">
           <div class="field">
@@ -442,14 +505,22 @@ async function launchServer() {
       </form>
 
       <form v-else @submit.prevent="startInstall">
-        <p v-if="activeAdapter?.setup?.local_import_hint" class="muted">{{ activeAdapter.setup.local_import_hint }}</p>
+        <p class="muted">
+          {{ installSource === 'link'
+            ? '零拷贝关联：不复制文件（适合 15GB+ 七日杀），直接从所填目录启动并同步模组；请确认填写绝对路径。'
+            : (activeAdapter?.setup?.local_import_hint || '将本机已有服务端文件复制隔离到实例目录中。') }}
+        </p>
         <div class="field">
           <label for="wiz-local-dir">本地服务端绝对路径 *</label>
           <input id="wiz-local-dir" v-model="localDir" required placeholder="例如：D:\Games\7DTDServer 或 /opt/tshock" />
         </div>
+        <div v-if="installSource === 'local'" class="field">
+          <label for="wiz-copy-srv-dir">目标安装路径（留空则复制到默认实例目录）</label>
+          <input id="wiz-copy-srv-dir" v-model="serverDirInput" :placeholder="installState?.server_dir || 'server'" />
+        </div>
         <div class="row">
           <button type="submit" class="primary" :disabled="installState?.installing">
-            {{ installState?.installing ? '正在导入…' : '导入服务端文件' }}
+            {{ installState?.installing ? '处理中…' : installSource === 'link' ? '关联该目录并检测' : '复制导入服务端' }}
           </button>
           <button type="button" class="primary" :disabled="!installedReady" @click="goStep(3)">下一步：世界与服务器设置 →</button>
         </div>
@@ -464,9 +535,10 @@ async function launchServer() {
         <code v-if="settingsData.ports.game_udp_start"> · UDP {{ settingsData.ports.game_udp_start }}-{{ settingsData.ports.game_udp_end }}</code>
         <code v-if="settingsData.ports.telnet_tcp"> · Telnet {{ settingsData.ports.telnet_tcp }}</code>
         <code v-if="settingsData.ports.web_dashboard_tcp"> · REST {{ settingsData.ports.web_dashboard_tcp }}</code>
+        — 若与朋友联机，请放行游戏 TCP/UDP 端口或使用内网穿透。
       </p>
 
-      <h3>世界设置</h3>
+      <h3>世界与存档路径</h3>
       <div class="field-grid">
         <div v-for="f in settingsData.schema.world_fields || []" :key="f.key" class="field">
           <label :for="`set-${f.key}`">{{ f.label }}<span v-if="f.required"> *</span></label>
@@ -483,6 +555,11 @@ async function launchServer() {
             @input="needsWorldConfirm = false"
           />
           <span v-if="f.help" class="muted">{{ f.help }}</span>
+        </div>
+        <div class="field">
+          <label for="set-save-dir">存档目录（可填绝对路径放到其他磁盘）</label>
+          <input id="set-save-dir" v-model="formValues.save_dir" placeholder="saves" />
+          <span class="muted">当前解析路径：<code>{{ settingsData.save_dir }}</code></span>
         </div>
       </div>
 
@@ -530,7 +607,12 @@ async function launchServer() {
     <!-- Step 5: Launch -->
     <div v-else-if="step === 5">
       <div class="banner ok">
-        一切就绪！实例 <strong>{{ instanceId }}</strong>（{{ activeAdapter?.name }} · 版本 <code>{{ selectedVersion || settingsData?.version || 'public' }}</code>）已完成服务端安装与世界/服务器配置。
+        <p style="margin: 0 0 0.35rem">
+          一切就绪！实例 <strong>{{ instanceId }}</strong>（{{ activeAdapter?.name }} · 版本 <code>{{ selectedVersion || settingsData?.version || 'public' }}</code>）已完成安装与配置。
+        </p>
+        <p class="muted" style="margin: 0">
+          服务端目录：<code>{{ settingsData?.server_dir || installState?.server_dir }}</code> · 存档目录：<code>{{ settingsData?.save_dir || installState?.save_dir }}</code>
+        </p>
       </div>
       <div class="row">
         <button type="button" @click="goStep(4)">← 返回模组</button>

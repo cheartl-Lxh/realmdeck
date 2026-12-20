@@ -204,7 +204,7 @@ func TestItemCatalogAndIconSafety(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(instDir, "cache", "item_icons", "zenith.png"), []byte("png"), 0o640)
 
 	ad := NewAdapter()
-	items, err := ad.BuildItemCatalog(instDir)
+	items, err := ad.BuildItemCatalog(nil, instDir)
 	if err != nil {
 		t.Fatalf("BuildItemCatalog failed: %v", err)
 	}
@@ -220,13 +220,13 @@ func TestItemCatalogAndIconSafety(t *testing.T) {
 	if !foundZenith || !foundCustom {
 		t.Fatalf("catalog missing expected items: zenith=%v custom=%v", foundZenith, foundCustom)
 	}
-	if _, err := ad.ResolveIconFile(instDir, "../items.json"); err == nil {
+	if _, err := ad.ResolveIconFile(nil, instDir, "../items.json"); err == nil {
 		t.Fatal("expected traversal icon path to be rejected")
 	}
-	if p, err := ad.ResolveIconFile(instDir, "zenith.png"); err != nil || !strings.HasSuffix(p, "zenith.png") {
+	if p, err := ad.ResolveIconFile(nil, instDir, "zenith.png"); err != nil || !strings.HasSuffix(p, "zenith.png") {
 		t.Fatalf("valid icon lookup failed: %q err=%v", p, err)
 	}
-	if _, err := ad.ResolveIconFile(instDir, "missing.png"); !os.IsNotExist(err) {
+	if _, err := ad.ResolveIconFile(nil, instDir, "missing.png"); !os.IsNotExist(err) {
 		t.Fatalf("expected os.ErrNotExist for missing icon, got %v", err)
 	}
 }

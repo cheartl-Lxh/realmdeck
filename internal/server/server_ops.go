@@ -45,7 +45,7 @@ func (s *Server) handleSpace(w http.ResponseWriter, _ *http.Request, _ auth.Sess
 
 func (s *Server) handleGetInstance(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 	id := r.PathValue("id")
-	yamlPath, saveRoot, bakRoot, err := s.instancePaths(id)
+	yamlPath, _, bakRoot, err := s.instancePaths(id)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -55,9 +55,13 @@ func (s *Server) handleGetInstance(w http.ResponseWriter, r *http.Request, _ aut
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "instance not found"})
 		return
 	}
+	instDir := filepath.Dir(yamlPath)
+	saveRoot := inst.ResolvedSaveDir(instDir)
 	status, pid, _ := s.Store.GetInstanceStatus(id)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"instance":    inst,
+		"server_dir":  inst.ResolvedServerDir(instDir),
+		"save_dir":    saveRoot,
 		"status":      status,
 		"pid":         pid,
 		"same_volume": backup.SameVolume(saveRoot, bakRoot),
@@ -195,7 +199,7 @@ func (s *Server) handleListSnapshots(w http.ResponseWriter, r *http.Request, _ a
 
 func (s *Server) handleCreateSnapshot(w http.ResponseWriter, r *http.Request, sess auth.Session) {
 	id := r.PathValue("id")
-	yamlPath, saveRoot, bakRoot, err := s.instancePaths(id)
+	yamlPath, _, bakRoot, err := s.instancePaths(id)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -205,6 +209,8 @@ func (s *Server) handleCreateSnapshot(w http.ResponseWriter, r *http.Request, se
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "instance not found"})
 		return
 	}
+	instDir := filepath.Dir(yamlPath)
+	saveRoot := inst.ResolvedSaveDir(instDir)
 	rt := s.getRuntime(id)
 	rt.mu.Lock()
 	mgr := rt.mgr
@@ -238,7 +244,7 @@ func (s *Server) handleCreateSnapshot(w http.ResponseWriter, r *http.Request, se
 
 func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request, sess auth.Session) {
 	id := r.PathValue("id")
-	yamlPath, saveRoot, bakRoot, err := s.instancePaths(id)
+	yamlPath, _, bakRoot, err := s.instancePaths(id)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -248,6 +254,7 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request, sess aut
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "instance not found"})
 		return
 	}
+	saveRoot := inst.ResolvedSaveDir(filepath.Dir(yamlPath))
 	var req struct {
 		DirName string `json:"dir_name"`
 		Confirm bool   `json:"confirm"`

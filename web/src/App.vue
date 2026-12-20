@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { api } from './api'
 import InstanceOps from './components/InstanceOps.vue'
 import LaunchWizard, { type AdapterInfo } from './components/LaunchWizard.vue'
@@ -88,6 +88,7 @@ const wizardInstanceId = ref('')
 const wizardKey = ref(0)
 const initializedLanding = ref(false)
 const runtimeInfo = ref<RuntimeStatus | null>(null)
+let statusPollTimer: number | null = null
 const snapshots = ref<SnapshotItem[]>([])
 const events = ref<EventEntry[]>([])
 const audits = ref<AuditEntry[]>([])
@@ -238,6 +239,7 @@ async function onLifecycle(id: string, action: 'start' | 'stop' | 'restart') {
     notice.value = `实例 ${id} ${action} → ${r.status}${r.pid ? ` (PID ${r.pid})` : ''}${r.forced ? '（超时强杀）' : ''}。`
     selectedId.value = id
     await loadAll()
+    if (action === 'start' || action === 'restart') startStatusPoll(id)
   } catch (e) {
     errMsg.value = (e as Error).message
   }
@@ -321,10 +323,40 @@ function openWizard(id = '') {
   tab.value = 'wizard'
 }
 
+function stopStatusPoll() {
+  if (statusPollTimer !== null) {
+    window.clearInterval(statusPollTimer)
+    statusPollTimer = null
+  }
+}
+
+function startStatusPoll(id: string) {
+  stopStatusPoll()
+  let tries = 0
+  statusPollTimer = window.setInterval(async () => {
+    tries++
+    if (tries > 15) {
+      stopStatusPoll()
+      return
+    }
+    try {
+      const rt = await api<RuntimeStatus>(`/api/instances/${id}/runtime`)
+      runtimeInfo.value = rt
+      if (rt.status !== 'starting') {
+        stopStatusPoll()
+        await loadAll()
+      }
+    } catch {
+      stopStatusPoll()
+    }
+  }, 2000)
+}
+
 async function onWizardStarted(id: string) {
   selectedId.value = id
   tab.value = 'instances'
   await loadAll()
+  startStatusPoll(id)
 }
 
 function onNotify(msg: string) {
@@ -336,6 +368,8 @@ function onError(msg: string) {
   notice.value = ''
   errMsg.value = msg
 }
+
+onBeforeUnmount(stopStatusPoll)
 
 onMounted(async () => {
   try {

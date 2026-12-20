@@ -32,8 +32,8 @@ type ghAsset struct {
 	BrowserDownloadURL string `json:"browser_download_url"`
 }
 
-func (a *Adapter) CheckInstalled(_ *config.Instance, instDir string) adapter.InstallStatus {
-	srvDir := filepath.Join(instDir, "server")
+func (a *Adapter) CheckInstalled(inst *config.Instance, instDir string) adapter.InstallStatus {
+	srvDir := inst.ResolvedServerDir(instDir)
 	for _, name := range binaryCandidates() {
 		p := filepath.Join(srvDir, name)
 		if _, err := os.Stat(p); err == nil {
@@ -69,7 +69,28 @@ func (a *Adapter) ListVersions(ctx context.Context) ([]adapter.VersionOption, er
 }
 
 func (a *Adapter) InstallServer(ctx context.Context, inst *config.Instance, instDir string, opts adapter.InstallOptions, progress func(pct int, msg string)) error {
-	srvDir := filepath.Join(instDir, "server")
+	srvDir := inst.ResolvedServerDir(instDir)
+	if opts.Source == "link" {
+		src := strings.TrimSpace(opts.LocalDir)
+		if src == "" {
+			return fmt.Errorf("local_dir is required")
+		}
+		found := false
+		for _, name := range binaryCandidates() {
+			if _, err := os.Stat(filepath.Join(src, name)); err == nil {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("目录 %s 下未找到 TShock.Server / TerrariaServer.exe", src)
+		}
+		if _, err := EnsureConfig(filepath.Join(src, "tshock", "config.json"), inst); err != nil {
+			return err
+		}
+		progress(100, "已关联本机 TShock 目录（零拷贝）")
+		return nil
+	}
 	if opts.Source == "local" {
 		src := strings.TrimSpace(opts.LocalDir)
 		if src == "" {
@@ -227,7 +248,7 @@ func (a *Adapter) ReadSettings(inst *config.Instance, instDir string) (map[strin
 		"MaxSlots":            "8",
 		"memory_threshold_mb": strconv.Itoa(inst.Guard.MemoryThresholdMB),
 	}
-	cfgPath := filepath.Join(instDir, "server", "tshock", "config.json")
+	cfgPath := filepath.Join(inst.ResolvedServerDir(instDir), "tshock", "config.json")
 	raw, err := os.ReadFile(cfgPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -251,7 +272,7 @@ func (a *Adapter) ReadSettings(inst *config.Instance, instDir string) (map[strin
 }
 
 func (a *Adapter) ApplySettings(inst *config.Instance, instDir, _ string, values map[string]string) error {
-	cfgPath := filepath.Join(instDir, "server", "tshock", "config.json")
+	cfgPath := filepath.Join(inst.ResolvedServerDir(instDir), "tshock", "config.json")
 	if _, err := EnsureConfig(cfgPath, inst); err != nil {
 		return err
 	}

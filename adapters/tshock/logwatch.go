@@ -13,16 +13,21 @@ import (
 // LogWatcher incrementally tails the newest TShock log file across rotations.
 type LogWatcher struct {
 	instDir string
+	srvDir  string
 	path    string
 	offset  int64
 }
 
 func NewLogWatcher(instDir string) *LogWatcher {
-	return &LogWatcher{instDir: instDir}
+	return NewLogWatcherIn(instDir, filepath.Join(instDir, "server"))
+}
+
+func NewLogWatcherIn(instDir, srvDir string) *LogWatcher {
+	return &LogWatcher{instDir: instDir, srvDir: srvDir}
 }
 
 func (w *LogWatcher) Poll(_ time.Time) []adapter.RuntimeEvent {
-	logPath := findNewestLog(w.instDir)
+	logPath := findNewestLog(w.instDir, w.srvDir)
 	if logPath == "" {
 		return nil
 	}
@@ -85,10 +90,10 @@ func ParseLogLine(line string) (adapter.RuntimeEvent, bool) {
 	}
 }
 
-func findNewestLog(instDir string) string {
+func findNewestLog(instDir, srvDir string) string {
 	dirs := []string{
 		filepath.Join(instDir, "logs"),
-		filepath.Join(instDir, "server", "tshock", "logs"),
+		filepath.Join(srvDir, "tshock", "logs"),
 	}
 	var bestPath string
 	var bestMod time.Time

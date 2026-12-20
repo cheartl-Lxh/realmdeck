@@ -282,7 +282,7 @@ func (s *Server) handleModManifest(w http.ResponseWriter, r *http.Request, _ aut
 
 func (s *Server) handleRefreshItems(w http.ResponseWriter, r *http.Request, sess auth.Session) {
 	id := r.PathValue("id")
-	_, ad, _, instDir, ok := s.loadInstanceAndAdapter(w, id)
+	inst, ad, _, instDir, ok := s.loadInstanceAndAdapter(w, id)
 	if !ok {
 		return
 	}
@@ -291,7 +291,7 @@ func (s *Server) handleRefreshItems(w http.ResponseWriter, r *http.Request, sess
 		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "item catalog not supported for this adapter"})
 		return
 	}
-	catalog, err := ic.BuildItemCatalog(instDir)
+	catalog, err := ic.BuildItemCatalog(inst, instDir)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -333,7 +333,7 @@ func (s *Server) handleSearchItems(w http.ResponseWriter, r *http.Request, _ aut
 
 func (s *Server) handleItemIcon(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 	id := r.PathValue("id")
-	_, ad, _, instDir, ok := s.loadInstanceAndAdapter(w, id)
+	inst, ad, _, instDir, ok := s.loadInstanceAndAdapter(w, id)
 	if !ok {
 		return
 	}
@@ -343,7 +343,7 @@ func (s *Server) handleItemIcon(w http.ResponseWriter, r *http.Request, _ auth.S
 		return
 	}
 	filename := r.PathValue("filename")
-	p, err := ic.ResolveIconFile(instDir, filename)
+	p, err := ic.ResolveIconFile(inst, instDir, filename)
 	if err != nil {
 		status := http.StatusNotFound
 		if !os.IsNotExist(err) {

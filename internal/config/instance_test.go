@@ -86,3 +86,22 @@ func TestFormatUTCTimestamp(t *testing.T) {
 		t.Fatalf("timestamp contains NTFS-illegal colon: %q", ts)
 	}
 }
+
+func TestResolveDirAndTraversalGuard(t *testing.T) {
+	base := t.TempDir()
+	abs := filepath.Join(t.TempDir(), "custom-srv")
+	inst := &Instance{ID: "i1", Game: "7dtd", ServerDir: abs, SaveDir: "custom/saves"}
+	if err := inst.Validate(); err != nil {
+		t.Fatalf("expected valid custom dirs: %v", err)
+	}
+	if got := inst.ResolvedServerDir(base); got != filepath.Clean(abs) {
+		t.Fatalf("expected abs server dir %q, got %q", abs, got)
+	}
+	if got := inst.ResolvedSaveDir(base); got != filepath.Join(base, "custom", "saves") {
+		t.Fatalf("expected joined save dir, got %q", got)
+	}
+	bad := &Instance{ID: "i1", Game: "7dtd", ServerDir: "../escape", SaveDir: "saves"}
+	if err := bad.Validate(); err == nil {
+		t.Fatal("expected relative '..' server_dir to be rejected")
+	}
+}

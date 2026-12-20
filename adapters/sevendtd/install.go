@@ -27,8 +27,8 @@ var (
 	reSteamProgress = regexp.MustCompile(`progress:\s*([0-9]+(?:\.[0-9]+)?)`)
 )
 
-func (a *Adapter) CheckInstalled(_ *config.Instance, instDir string) adapter.InstallStatus {
-	srvDir := filepath.Join(instDir, "server")
+func (a *Adapter) CheckInstalled(inst *config.Instance, instDir string) adapter.InstallStatus {
+	srvDir := inst.ResolvedServerDir(instDir)
 	if runtime.GOOS == "windows" {
 		bin := filepath.Join(srvDir, "7DaysToDieServer.exe")
 		if _, err := os.Stat(bin); err == nil {
@@ -58,7 +58,18 @@ func (a *Adapter) ListVersions(_ context.Context) ([]adapter.VersionOption, erro
 }
 
 func (a *Adapter) InstallServer(ctx context.Context, inst *config.Instance, instDir string, opts adapter.InstallOptions, progress func(pct int, msg string)) error {
-	srvDir := filepath.Join(instDir, "server")
+	srvDir := inst.ResolvedServerDir(instDir)
+	if opts.Source == "link" {
+		src := strings.TrimSpace(opts.LocalDir)
+		if src == "" {
+			return fmt.Errorf("local_dir is required")
+		}
+		if err := validateLocalServerDir(src); err != nil {
+			return err
+		}
+		progress(100, "已关联本机七日杀服务端目录（零拷贝）")
+		return nil
+	}
 	if opts.Source == "local" {
 		src := strings.TrimSpace(opts.LocalDir)
 		if src == "" {
@@ -231,7 +242,7 @@ func (a *Adapter) ReadSettings(inst *config.Instance, instDir string) (map[strin
 		"EACEnabled":           "true",
 		"memory_threshold_mb":  strconv.Itoa(inst.Guard.MemoryThresholdMB),
 	}
-	xmlPath := filepath.Join(instDir, "server", "serverconfig.xml")
+	xmlPath := filepath.Join(inst.ResolvedServerDir(instDir), "serverconfig.xml")
 	raw, err := os.ReadFile(xmlPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -258,7 +269,7 @@ func (a *Adapter) ReadSettings(inst *config.Instance, instDir string) (map[strin
 }
 
 func (a *Adapter) ApplySettings(inst *config.Instance, instDir, saveRoot string, values map[string]string) error {
-	xmlPath := filepath.Join(instDir, "server", "serverconfig.xml")
+	xmlPath := filepath.Join(inst.ResolvedServerDir(instDir), "serverconfig.xml")
 	if _, err := os.Stat(xmlPath); os.IsNotExist(err) {
 		base := "<ServerSettings>\n</ServerSettings>\n"
 		if err := writeFileAtomic(xmlPath, []byte(base)); err != nil {

@@ -28,7 +28,7 @@ func (a *Adapter) telnetClient(inst *config.Instance, instDir string) *TelnetCli
 	if a.TelnetPasswordFn != nil {
 		pw = a.TelnetPasswordFn(inst, instDir)
 	} else {
-		pw = readTelnetPassword(filepath.Join(instDir, "server", "serverconfig.xml"))
+		pw = readTelnetPassword(filepath.Join(inst.ResolvedServerDir(instDir), "serverconfig.xml"))
 	}
 	return &TelnetClient{
 		Addr:     fmt.Sprintf("127.0.0.1:%d", inst.Ports.TelnetTCP),
@@ -49,8 +49,8 @@ func readTelnetPassword(xmlPath string) string {
 	return m[1]
 }
 
-func (a *Adapter) ResolveCommand(_ *config.Instance, instDir string) (string, []string, string, error) {
-	srvDir := filepath.Join(instDir, "server")
+func (a *Adapter) ResolveCommand(inst *config.Instance, instDir string) (string, []string, string, error) {
+	srvDir := inst.ResolvedServerDir(instDir)
 	cfgPath := filepath.Join(srvDir, "serverconfig.xml")
 	logPath := filepath.Join(srvDir, "output_log_dedi.txt")
 	if runtime.GOOS == "windows" {
@@ -72,7 +72,8 @@ func (a *Adapter) ResolveCommand(_ *config.Instance, instDir string) (string, []
 }
 
 func (a *Adapter) PreStart(inst *config.Instance, dirs adapter.InstanceDirs, now time.Time) ([]adapter.RuntimeEvent, error) {
-	xmlPath := filepath.Join(dirs.InstDir, "server", "serverconfig.xml")
+	srvDir := inst.ResolvedServerDir(dirs.InstDir)
+	xmlPath := filepath.Join(srvDir, "serverconfig.xml")
 	if _, err := os.Stat(xmlPath); err == nil {
 		if err := ApplyServerConfig(xmlPath, inst, dirs.SaveRoot); err != nil {
 			return nil, err
@@ -80,7 +81,7 @@ func (a *Adapter) PreStart(inst *config.Instance, dirs adapter.InstanceDirs, now
 	}
 	var events []adapter.RuntimeEvent
 	// Align RealmDeck's managed mods/ & mods_disabled/ with 7dtd's <serverDir>/Mods/.
-	if synced, removed, err := mods.SyncToServerDir(dirs.InstDir, filepath.Join(dirs.InstDir, "server", "Mods")); err != nil {
+	if synced, removed, err := mods.SyncToServerDir(dirs.InstDir, filepath.Join(srvDir, "Mods")); err != nil {
 		return events, fmt.Errorf("sync mods to server dir: %w", err)
 	} else if synced > 0 || removed > 0 {
 		events = append(events, adapter.RuntimeEvent{
@@ -141,8 +142,8 @@ func (a *Adapter) GracefulStop(ctx context.Context, inst *config.Instance, instD
 	return err
 }
 
-func (a *Adapter) NewLogPoller(_ *config.Instance, dirs adapter.InstanceDirs) func(now time.Time) []adapter.RuntimeEvent {
-	watcher := NewLogWatcher(findLogPath(dirs.InstDir), 60*time.Second)
+func (a *Adapter) NewLogPoller(inst *config.Instance, dirs adapter.InstanceDirs) func(now time.Time) []adapter.RuntimeEvent {
+	watcher := NewLogWatcher(findLogPath(dirs.InstDir, inst.ResolvedServerDir(dirs.InstDir)), 60*time.Second)
 	return func(now time.Time) []adapter.RuntimeEvent {
 		var out []adapter.RuntimeEvent
 		events, err := watcher.Poll(now, func(ev LogEvent) {
@@ -254,8 +255,8 @@ func (a *Adapter) BuildPlayerAction(req adapter.PlayerActionRequest) (adapter.Co
 	}
 }
 
-func (a *Adapter) BuildItemCatalog(instDir string) ([]adapter.ItemEntry, error) {
-	items, err := BuildItemCatalog(filepath.Join(instDir, "server"), filepath.Join(instDir, "mods"))
+func (a *Adapter) BuildItemCatalog(inst *config.Instance, instDir string) ([]adapter.ItemEntry, error) {
+	items, err := BuildItemCatalog(inst.ResolvedServerDir(instDir), filepath.Join(instDir, "mods"))
 	if err != nil {
 		return nil, err
 	}
@@ -271,12 +272,12 @@ func (a *Adapter) BuildItemCatalog(instDir string) ([]adapter.ItemEntry, error) 
 	return out, nil
 }
 
-func (a *Adapter) ResolveIconFile(instDir, filename string) (string, error) {
-	return ResolveIconFile(filepath.Join(instDir, "server"), filepath.Join(instDir, "mods"), filename)
+func (a *Adapter) ResolveIconFile(inst *config.Instance, instDir, filename string) (string, error) {
+	return ResolveIconFile(inst.ResolvedServerDir(instDir), filepath.Join(instDir, "mods"), filename)
 }
 
 func (a *Adapter) InventoryStatus(inst *config.Instance, instDir string) adapter.InventoryStatus {
-	det := players.DetectServerKit(instDir, inst.ServerKitURL)
+	det := players.DetectServerKitIn(instDir, inst.ResolvedServerDir(instDir), inst.ServerKitURL)
 	return adapter.InventoryStatus{
 		ServerKitInstalled: det.ServerKitInstalled,
 		HarmonyInstalled:   det.HarmonyInstalled,
@@ -290,10 +291,10 @@ func (a *Adapter) FetchInventory(ctx context.Context, inst *config.Instance, _, 
 	return players.FetchInventory(ctx, inst.ServerKitURL, playerID)
 }
 
-func findLogPath(instDir string) string {
+func findLogPath(instDir, srvDir string) string {
 	candidates := []string{
-		filepath.Join(instDir, "server", "output_log_dedi.txt"),
-		filepath.Join(instDir, "server", "7DaysToDieServer_Data", "output_log_dedi.txt"),
+		filepath.Join(srvDir, "output_log_dedi.txt"),
+		filepath.Join(srvDir, "7DaysToDieServer_Data", "output_log_dedi.txt"),
 		filepath.Join(instDir, "logs", "output_log_dedi.txt"),
 	}
 	for _, c := range candidates {

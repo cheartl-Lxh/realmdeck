@@ -102,6 +102,12 @@ func (inst *Instance) Validate() error {
 	if inst.ServerDir == "" || inst.SaveDir == "" {
 		return fmt.Errorf("instance %q: server_dir and save_dir are required", inst.ID)
 	}
+	if err := validateDirSetting("server_dir", inst.ServerDir); err != nil {
+		return fmt.Errorf("instance %q: %w", inst.ID, err)
+	}
+	if err := validateDirSetting("save_dir", inst.SaveDir); err != nil {
+		return fmt.Errorf("instance %q: %w", inst.ID, err)
+	}
 	if inst.Backup.IntervalHours < 0 || inst.Backup.KeepCount < 0 {
 		return fmt.Errorf("instance %q: backup interval/keep_count cannot be negative", inst.ID)
 	}
@@ -123,6 +129,47 @@ func (inst *Instance) Validate() error {
 		return fmt.Errorf("instance %q: serverkit_url must use http:// or https://", inst.ID)
 	}
 	return nil
+}
+
+func validateDirSetting(field, val string) error {
+	clean := filepath.Clean(strings.TrimSpace(val))
+	if clean == "" || clean == "." {
+		return fmt.Errorf("%s cannot be empty", field)
+	}
+	if !filepath.IsAbs(clean) {
+		for _, seg := range strings.Split(filepath.ToSlash(clean), "/") {
+			if seg == ".." {
+				return fmt.Errorf("%s relative path cannot contain '..'", field)
+			}
+		}
+	}
+	return nil
+}
+
+// ResolveDir resolves configured (relative to baseDir or absolute) cleanly.
+func ResolveDir(baseDir, configured string) string {
+	clean := filepath.Clean(strings.TrimSpace(configured))
+	if clean == "" || clean == "." {
+		return baseDir
+	}
+	if filepath.IsAbs(clean) {
+		return clean
+	}
+	return filepath.Join(baseDir, clean)
+}
+
+func (inst *Instance) ResolvedServerDir(instDir string) string {
+	if inst == nil || inst.ServerDir == "" {
+		return filepath.Join(instDir, "server")
+	}
+	return ResolveDir(instDir, inst.ServerDir)
+}
+
+func (inst *Instance) ResolvedSaveDir(instDir string) string {
+	if inst == nil || inst.SaveDir == "" {
+		return filepath.Join(instDir, "saves")
+	}
+	return ResolveDir(instDir, inst.SaveDir)
 }
 
 func LoadInstance(path string) (*Instance, error) {

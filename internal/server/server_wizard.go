@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -72,6 +73,20 @@ func (s *Server) handleAdapterVersions(w http.ResponseWriter, r *http.Request, _
 	writeJSON(w, http.StatusOK, ad.Spec().Setup.Versions)
 }
 
+func nearestExistingDir(p string) string {
+	cur := filepath.Clean(p)
+	for {
+		if st, err := os.Stat(cur); err == nil && st.IsDir() {
+			return cur
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return cur
+		}
+		cur = parent
+	}
+}
+
 func (s *Server) handleInstallStatus(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 	id := r.PathValue("id")
 	inst, ad, _, instDir, ok := s.loadInstanceAndAdapter(w, id)
@@ -82,12 +97,22 @@ func (s *Server) handleInstallStatus(w http.ResponseWriter, r *http.Request, _ a
 	if si, ok := ad.(adapter.ServerInstaller); ok {
 		status = si.CheckInstalled(inst, instDir)
 	}
+	serverDir := inst.ResolvedServerDir(instDir)
+	saveDir := inst.ResolvedSaveDir(instDir)
+	var freeBytes uint64
+	if sp, err := space.Inspect(nearestExistingDir(serverDir), s.minFree()); err == nil {
+		freeBytes = sp.FreeBytes
+	}
 	job, _ := s.Store.GetLatestJob(id, "install")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":     status,
-		"installing": s.isInstalling(id),
-		"message":    s.getInstallMsg(id),
-		"job":        job,
+		"status":                status,
+		"installing":            s.isInstalling(id),
+		"message":               s.getInstallMsg(id),
+		"job":                   job,
+		"server_dir":            serverDir,
+		"save_dir":              saveDir,
+		"server_dir_raw":        inst.ServerDir,
+		"server_dir_free_bytes": freeBytes,
 	})
 }
 
@@ -104,9 +129,10 @@ func (s *Server) handleStartInstall(w http.ResponseWriter, r *http.Request, sess
 	}
 
 	var req struct {
-		Source    string `json:"source"`
+		Source    string `json:"source"` // auto | local | link
 		Version   string `json:"version"`
 		LocalDir  string `json:"local_dir"`
+		ServerDir string `json:"server_dir"`
 		SteamUser string `json:"steam_user"`
 		SteamPass string `json:"steam_pass"`
 	}
@@ -117,12 +143,12 @@ func (s *Server) handleStartInstall(w http.ResponseWriter, r *http.Request, sess
 	if req.Source == "" {
 		req.Source = "auto"
 	}
-	if req.Source != "auto" && req.Source != "local" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "source must be auto or local"})
+	if req.Source != "auto" && req.Source != "local" && req.Source != "link" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "source must be auto, local, or link"})
 		return
 	}
-	if req.Source == "local" && strings.TrimSpace(req.LocalDir) == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "local_dir is required for local import"})
+	if (req.Source == "local" || req.Source == "link") && strings.TrimSpace(req.LocalDir) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "local_dir is required for local import or link"})
 		return
 	}
 
@@ -137,23 +163,50 @@ func (s *Server) handleStartInstall(w http.ResponseWriter, r *http.Request, sess
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "stop instance before installing or replacing server files"})
 		return
 	}
-	if err := space.EnsureCanStart(s.DataDir, s.minFree()); err != nil {
-		writeJSON(w, http.StatusInsufficientStorage, map[string]string{"error": err.Error()})
+
+	next := *inst
+	if ver := strings.TrimSpace(req.Version); ver != "" {
+		next.Version = ver
+	}
+	if req.Source == "link" {
+		cleanLocal := filepath.Clean(strings.TrimSpace(req.LocalDir))
+		if !filepath.IsAbs(cleanLocal) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "关联已有目录必须填写绝对路径"})
+			return
+		}
+		next.ServerDir = cleanLocal
+	} else if sd := strings.TrimSpace(req.ServerDir); sd != "" {
+		next.ServerDir = sd
+	}
+	if err := next.Validate(); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
+	}
+
+	if req.Source != "link" {
+		targetCheck := nearestExistingDir(next.ResolvedServerDir(instDir))
+		if err := space.EnsureCanStart(targetCheck, s.minFree()); err != nil {
+			writeJSON(w, http.StatusInsufficientStorage, map[string]string{"error": err.Error()})
+			return
+		}
+		if err := space.EnsureCanStart(s.DataDir, s.minFree()); err != nil {
+			writeJSON(w, http.StatusInsufficientStorage, map[string]string{"error": err.Error()})
+			return
+		}
 	}
 	if !s.tryBeginInstall(id) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "an install job is already running for this instance"})
 		return
 	}
 
-	if ver := strings.TrimSpace(req.Version); ver != "" && ver != inst.Version {
-		inst.Version = ver
-		if _, err := config.SaveInstance(yamlPath, inst); err != nil {
+	if next.Version != inst.Version || next.ServerDir != inst.ServerDir {
+		if _, err := config.SaveInstance(yamlPath, &next); err != nil {
 			s.endInstall(id)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		_ = s.Store.SyncInstanceIndex(inst)
+		_ = s.Store.SyncInstanceIndex(&next)
+		inst = &next
 	}
 
 	jobID, err := s.Store.StartJob(id, "install")
@@ -166,14 +219,12 @@ func (s *Server) handleStartInstall(w http.ResponseWriter, r *http.Request, sess
 
 	opts := adapter.InstallOptions{
 		Source:    req.Source,
-		Version:   strings.TrimSpace(req.Version),
+		Version:   inst.Version,
 		LocalDir:  strings.TrimSpace(req.LocalDir),
+		ServerDir: inst.ResolvedServerDir(instDir),
 		DataDir:   s.DataDir,
 		SteamUser: strings.TrimSpace(req.SteamUser),
 		SteamPass: req.SteamPass,
-	}
-	if opts.Version == "" {
-		opts.Version = inst.Version
 	}
 
 	// Never log Steam credentials or full local paths in audit logs.
@@ -208,9 +259,10 @@ func (s *Server) handleStartInstall(w http.ResponseWriter, r *http.Request, sess
 	}()
 
 	writeJSON(w, http.StatusAccepted, map[string]any{
-		"job_id":  jobID,
-		"status":  "running",
-		"version": opts.Version,
+		"job_id":     jobID,
+		"status":     "running",
+		"version":    opts.Version,
+		"server_dir": inst.ResolvedServerDir(instDir),
 	})
 }
 
@@ -223,6 +275,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request, _ aut
 	values := map[string]string{
 		"game_world":          inst.GameWorld,
 		"game_name":           inst.GameName,
+		"save_dir":            inst.SaveDir,
 		"memory_threshold_mb": strconv.Itoa(inst.Guard.MemoryThresholdMB),
 	}
 	if sc, ok := ad.(adapter.SettingsConfigurator); ok {
@@ -238,12 +291,15 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request, _ aut
 			delete(values, f.Key)
 		}
 	}
+	saveRoot := inst.ResolvedSaveDir(instDir)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"schema":   ad.Spec().Setup,
-		"ports":    inst.Ports,
-		"values":   values,
-		"version":  inst.Version,
-		"instance": inst,
+		"schema":     ad.Spec().Setup,
+		"ports":      inst.Ports,
+		"values":     values,
+		"version":    inst.Version,
+		"server_dir": inst.ResolvedServerDir(instDir),
+		"save_dir":   saveRoot,
+		"instance":   inst,
 	})
 }
 
@@ -271,6 +327,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request, se
 	}
 	if v, exists := req.Values["game_name"]; exists {
 		next.GameName = strings.TrimSpace(v)
+	}
+	if v := strings.TrimSpace(req.Values["save_dir"]); v != "" {
+		next.SaveDir = v
 	}
 	if v := strings.TrimSpace(req.Values["memory_threshold_mb"]); v != "" {
 		mb, err := strconv.Atoi(v)
@@ -306,7 +365,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request, se
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	saveRoot := filepath.Join(instDir, next.SaveDir)
+	saveRoot := next.ResolvedSaveDir(instDir)
 	if sc, ok := ad.(adapter.SettingsConfigurator); ok {
 		if err := sc.ApplySettings(&next, instDir, saveRoot, req.Values); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -332,5 +391,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request, se
 		Actor: sess.Username, Role: sess.Role, Action: "update_settings",
 		Target: id, ParamsSummary: strings.Join(changedKeys, ","), Result: "ok",
 	})
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "instance": next})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":     "ok",
+		"instance":   next,
+		"server_dir": next.ResolvedServerDir(instDir),
+		"save_dir":   saveRoot,
+	})
 }

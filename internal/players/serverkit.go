@@ -38,10 +38,15 @@ type Inventory struct {
 
 // DetectServerKit checks enabled mod folders for optional ServerKit and 0_TFP_Harmony prerequisites.
 func DetectServerKit(instDir, serverKitURL string) Detection {
+	return DetectServerKitIn(instDir, filepath.Join(instDir, "server"), serverKitURL)
+}
+
+// DetectServerKitIn checks both <instDir>/mods and the resolved <serverDir>/Mods for ServerKit prerequisites.
+func DetectServerKitIn(instDir, serverDir, serverKitURL string) Detection {
 	det := Detection{ServerKitURL: strings.TrimSpace(serverKitURL)}
 	scanDirs := []string{
 		filepath.Join(instDir, "mods"),
-		filepath.Join(instDir, "server", "Mods"),
+		filepath.Join(serverDir, "Mods"),
 	}
 	for _, dir := range scanDirs {
 		entries, err := os.ReadDir(dir)
