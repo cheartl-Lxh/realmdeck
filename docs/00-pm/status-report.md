@@ -105,12 +105,16 @@
   - 新增前端 `web/src/components/LaunchWizard.vue`（5 步引导：选游戏 → 选版本并下载/导入服务端 → 解锁世界与服务器设置 → 模组/插件 → 一键开服；无实例时自动进入向导），同步完善 `README.md` 启动指南。
 - **量化前后对比（迭代 5 / M1b → 迭代 6 / M2 含开服向导）**：
 
-| 指标 | 迭代 5（M1b） | 迭代 6（M2 + 向导与路径优化） | 变化 |
+| 指标 | 迭代 5（M1b） | 迭代 6（M2 + 向导 + 7dtd 实测收口） | 变化 |
 | :--- | :--- | :--- | :--- |
-| Go 文件 / 行数 / 字节 | `50` / `7,629` / `228,412` B | **`65` / `10,779` / `361,194` B** | `+15` / `+3,150` / `+132,782` B |
+| Go 文件 / 行数 / 字节 | `50` / `7,629` / `228,412` B | **`65` / `11,291` / `379,648` B** | `+15` / `+3,662` / `+151,236` B |
 | 全绿测试包数 | `14` | **`16`** | `+2`（`adapters/tshock` + `internal/installer`） |
 | `internal/` 生产代码依赖具体适配器 | `3` 个文件 | **`0` 个文件** | 编译期强制边界 |
-| 前端产物（gzip） | `41.07 kB` | **`47.77 kB`**（HTML 0.33 + CSS 2.11 + JS 45.33 kB） | `+6.70 kB` |
-| Win / Linux 单文件（含前端） | `19,687,424` / `19,540,279` B | **`20,111,872` / `19,995,860` B** | `+424 KB` / `+456 KB` |
+| 前端产物（gzip） | `41.07 kB` | **`48.17 kB`**（HTML 0.34 + CSS 2.11 + JS 45.72 kB） | `+7.10 kB` |
+| Win / Linux 单文件（含前端） | `19,687,424` / `19,540,279` B | **`20,275,712` / `20,151,279` B** | `+588 KB` / `+611 KB` |
 
-- **当前阶段与下一步**：补齐自定义 `server_dir`/`save_dir` 解析、零拷贝本机目录关联（`link`）、向导步骤降门槛（自动生成短 ID、目标盘剩余空间提示、启服后状态自动轮询）及根目录一键启动脚本（`start.bat` / `start.ps1` / `start.sh`）；并行等待 M1b 3 天无人干预长跑准出（见 [m1b-soak-checklist.md](../04-testing/m1b-soak-checklist.md)）。
+- **7dtd 3.4 代理 SteamCMD 与 8.77 GiB 整合包实测收口（`laptop-s0o2ok3i`，2026-12-20）**：详报见 [m2-7dtd-real-pack-acceptance-report.md](../04-testing/m2-7dtd-real-pack-acceptance-report.md)。
+  - **免密 SSH 与环境隔离**：核验 `administrators_authorized_keys` 已含 `id_ed25519_hermes.pub` 且 ACL 为 `SYSTEM`/`Administrators` 完全控制，免密 SSH 一次通过；隔离目录 `D:\realmdeck-iso-m2`（`127.0.0.1:18090`，端口 `26905`/`8082`）全程未触碰线上 `PID 13528`。
+  - **代理 SteamCMD 实测与修复**：首次拉起全新 SteamCMD 因缺 `+app_info_update 1` 报 `exit status 7`，修复 `adapters/sevendtd/{steamcmd,install}.go` 后经 `127.0.0.1:7890` 代理稳定 `35.4–44.8 Mbps` 拉取 `AppID 294420`（`TargetBuildID 27247313`）。
+  - **8.77 GiB 整合包（`D:\Downloads\mod.zip`）实测与修复**：修复流式 `MultipartReader`、默认配额升至 `16 GiB` 压缩 / `32 GiB` 解压、Zip64 Locator `totalDisks=0` 兼容、GBK 条目转码、中文标点目录名放行、7dtd `.tts/.nim/.ins/.mesh/.bin/.raw/.ttw` 扩展名与 `500x` 压缩比阈值及可选 `?skip_disallowed=true`；实测 `147.7s` HTTP `201` 解包安装全部 `69` 个模组（跳过 `833` 项源码/备份/工具残留），自动扫出 `11` 张地图（含 `天空之城6K/8K/10K` 与 `RWG`），完整生成 `serverconfig.xml` 并 `91.2s` 启服至 `StartGame done`（`LoadedMod=68`、`InitCode=45`、`ConsoleErrors=0`、`2,269` 物品、Telnet `lpi` 与 `manual_hot` 热备及优雅停服 `forced=false` 全通）；完成后已清理 `D:\realmdeck-iso-m2`，`D:` 恢复 `54.35 GB` 可用。
+- **当前阶段与下一步**：**M2 核心解耦、引导向导与 7dtd 3.4 大整合包实机验收已收口**；后续可推进真实 TShock 5.x 实机冒烟与 M1b 长跑准出（见 [m1b-soak-checklist.md](../04-testing/m1b-soak-checklist.md)）。
