@@ -17,6 +17,7 @@ func SteamCMDInstallArgs(installDir, branch string) []string {
 	args := []string{
 		"+force_install_dir", installDir,
 		"+login", "anonymous",
+		"+app_info_update", "1",
 		"+app_update", AppID,
 	}
 	if branch != "" && branch != "public" {

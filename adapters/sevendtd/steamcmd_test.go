@@ -15,7 +15,7 @@ import (
 func TestSteamCMDArgsAndServerConfigUpdate(t *testing.T) {
 	args := SteamCMDInstallArgs(`D:\servers\7dtd`, "public")
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "+login anonymous") || !strings.Contains(joined, "+app_update 294420 validate +quit") {
+	if !strings.Contains(joined, "+login anonymous") || !strings.Contains(joined, "+app_info_update 1 +app_update 294420 validate +quit") {
 		t.Fatalf("unexpected args: %v", args)
 	}
 

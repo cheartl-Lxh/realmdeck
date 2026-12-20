@@ -2,29 +2,34 @@ package mods
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"github.com/cheartl-Lxh/realmdeck/internal/config"
 )
 
 const (
-	DefaultMaxUploadBytes      int64 = 2 << 30 // 2 GiB
-	DefaultMaxFiles                  = 50000
-	DefaultMaxFileBytes        int64 = 1 << 30 // 1 GiB
-	DefaultMaxTotalBytes       int64 = 4 << 30 // 4 GiB
-	DefaultMaxCompressionRatio       = 100
+	DefaultMaxUploadBytes      int64 = 16 << 30 // 16 GiB
+	DefaultMaxFiles                  = 100000
+	DefaultMaxFileBytes        int64 = 2 << 30  // 2 GiB
+	DefaultMaxTotalBytes       int64 = 32 << 30 // 32 GiB
+	DefaultMaxCompressionRatio       = 500
 )
 
 type Limits struct {
@@ -33,6 +38,7 @@ type Limits struct {
 	MaxFileBytes        int64
 	MaxTotalBytes       int64
 	MaxCompressionRatio int64
+	SkipDisallowed      bool
 }
 
 func DefaultLimits() Limits {
@@ -67,12 +73,20 @@ type Manifest struct {
 	Warnings      []string    `json:"warnings,omitempty"`
 }
 
-var validFolderName = regexp.MustCompile(`^[A-Za-z0-9._\-\p{Han}][A-Za-z0-9._ \-()\p{Han}]{0,99}$`)
+var errDisallowedExt = errors.New("disallowed file extension")
 
 func ValidateFolderName(name string) error {
 	clean := strings.TrimSpace(name)
-	if clean == "" || clean == "." || clean == ".." || strings.ContainsAny(clean, `/\:`) || !validFolderName.MatchString(clean) {
+	if clean == "" || clean == "." || clean == ".." ||
+		strings.HasPrefix(clean, ".install-") || strings.HasPrefix(clean, ".sync-") ||
+		strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") ||
+		utf8.RuneCountInString(clean) > 120 {
 		return fmt.Errorf("invalid mod folder name %q", name)
+	}
+	for _, r := range clean {
+		if r < 0x20 || r == 0x7f || strings.ContainsRune(`/\:*?"<>|`, r) {
+			return fmt.Errorf("invalid mod folder name %q", name)
+		}
 	}
 	return nil
 }
@@ -124,11 +138,11 @@ func InstallZipBatch(instDir, zipName string, r io.Reader, allowedExts []string,
 	}
 	zipHash := hex.EncodeToString(hasher.Sum(nil))
 
-	zr, err := zip.OpenReader(tmpZipPath)
+	zr, closeZip, err := openZipPossiblyZeroDisk64(tmpZipPath)
 	if err != nil {
 		return nil, fmt.Errorf("invalid zip archive: %w", err)
 	}
-	defer func() { _ = zr.Close() }()
+	defer func() { _ = closeZip() }()
 
 	if len(zr.File) == 0 {
 		return nil, fmt.Errorf("empty zip archive")
@@ -143,30 +157,49 @@ func InstallZipBatch(instDir, zipName string, r io.Reader, allowedExts []string,
 	secondDirsUnderMods := map[string]bool{}
 	hasModsRootFiles := false
 	hasRootFiles := false
-	for _, zf := range zr.File {
-		if err := validateZipEntry(zf, extSet, lim); err != nil {
+	acceptedFiles := 0
+	skippedFiles := 0
+	var skippedSamples []string
+	skipIdx := make([]bool, len(zr.File))
+	decodedNames := make([]string, len(zr.File))
+	for i, zf := range zr.File {
+		rawName := decodeZipName(zf)
+		decodedNames[i] = rawName
+		if err := validateZipEntry(zf, rawName, extSet, lim); err != nil {
+			if errors.Is(err, errDisallowedExt) && lim.SkipDisallowed {
+				skipIdx[i] = true
+				skippedFiles++
+				if len(skippedSamples) < 5 {
+					skippedSamples = append(skippedSamples, filepath.Base(rawName))
+				}
+				continue
+			}
 			return nil, err
 		}
 		if !zf.FileInfo().IsDir() {
+			acceptedFiles++
 			declaredTotal += zf.UncompressedSize64
 			if declaredTotal > uint64(lim.MaxTotalBytes) {
 				return nil, fmt.Errorf("zip exceeds max uncompressed size (%d bytes)", lim.MaxTotalBytes)
 			}
-		}
-		norm := strings.TrimPrefix(strings.ReplaceAll(zf.Name, `\`, `/`), "./")
-		parts := strings.Split(norm, "/")
-		if len(parts) > 1 && parts[0] != "" {
-			topDirs[parts[0]] = true
-			if strings.EqualFold(parts[0], "Mods") {
-				if len(parts) > 2 && parts[1] != "" {
-					secondDirsUnderMods[parts[1]] = true
-				} else if !zf.FileInfo().IsDir() && len(parts) == 2 && parts[1] != "" {
-					hasModsRootFiles = true
+			norm := strings.TrimPrefix(strings.ReplaceAll(rawName, `\`, `/`), "./")
+			parts := strings.Split(norm, "/")
+			if len(parts) > 1 && parts[0] != "" {
+				topDirs[parts[0]] = true
+				if strings.EqualFold(parts[0], "Mods") {
+					if len(parts) > 2 && parts[1] != "" {
+						secondDirsUnderMods[parts[1]] = true
+					} else if len(parts) == 2 && parts[1] != "" {
+						hasModsRootFiles = true
+					}
 				}
+			} else if parts[0] != "" {
+				hasRootFiles = true
 			}
-		} else if !zf.FileInfo().IsDir() && parts[0] != "" {
-			hasRootFiles = true
 		}
+	}
+	if acceptedFiles == 0 {
+		return nil, fmt.Errorf("no allowed mod files found in zip archive")
 	}
 
 	stripSegs := 0
@@ -205,7 +238,9 @@ func InstallZipBatch(instDir, zipName string, r io.Reader, allowedExts []string,
 	if err := os.MkdirAll(modsRoot, 0o750); err != nil {
 		return nil, err
 	}
+	allowedFolderSet := make(map[string]bool, len(folders))
 	for _, folderName := range folders {
+		allowedFolderSet[folderName] = true
 		if err := ValidateFolderName(folderName); err != nil {
 			return nil, err
 		}
@@ -229,8 +264,12 @@ func InstallZipBatch(instDir, zipName string, r io.Reader, allowedExts []string,
 	}()
 
 	var actualTotal int64
-	for _, zf := range zr.File {
-		norm := strings.TrimPrefix(strings.ReplaceAll(zf.Name, `\`, `/`), "./")
+	for i, zf := range zr.File {
+		if skipIdx[i] {
+			continue
+		}
+		rawName := decodedNames[i]
+		norm := strings.TrimPrefix(strings.ReplaceAll(rawName, `\`, `/`), "./")
 		var folderName, rel string
 		if stripSegs == 0 {
 			folderName = singleFallbackFolder
@@ -245,7 +284,7 @@ func InstallZipBatch(instDir, zipName string, r io.Reader, allowedExts []string,
 				rel = parts[stripSegs]
 			}
 		}
-		if folderName == "" {
+		if folderName == "" || !allowedFolderSet[folderName] {
 			continue
 		}
 		folderStage := filepath.Join(stageRoot, folderName)
@@ -259,7 +298,7 @@ func InstallZipBatch(instDir, zipName string, r io.Reader, allowedExts []string,
 		cleanStage := filepath.Clean(folderStage) + string(os.PathSeparator)
 		if !strings.HasPrefix(filepath.Clean(target)+string(os.PathSeparator), cleanStage) &&
 			filepath.Clean(target) != filepath.Clean(folderStage) {
-			return nil, fmt.Errorf("zip entry escapes staging dir: %q", zf.Name)
+			return nil, fmt.Errorf("zip entry escapes staging dir: %q", rawName)
 		}
 		if zf.FileInfo().IsDir() {
 			if err := os.MkdirAll(target, 0o750); err != nil {
@@ -297,41 +336,148 @@ func InstallZipBatch(instDir, zipName string, r io.Reader, allowedExts []string,
 		st.SHA256 = zipHash
 		out = append(out, st)
 	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no mod folders extracted from zip archive")
+	}
+	if skippedFiles > 0 {
+		out[0].Warnings = append(out[0].Warnings, fmt.Sprintf("skipped %d non-whitelisted files (e.g. %s)", skippedFiles, strings.Join(skippedSamples, ", ")))
+	}
 	cleanup = false
 	_ = os.RemoveAll(stageRoot)
 	return out, nil
 }
 
-func validateZipEntry(zf *zip.File, allowedExts map[string]bool, lim Limits) error {
-	if zf.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("zip entry %q is a symlink (rejected)", zf.Name)
+func decodeZipName(zf *zip.File) string {
+	if zf.NonUTF8 && !utf8.ValidString(zf.Name) {
+		if decoded, err := simplifiedchinese.GBK.NewDecoder().String(zf.Name); err == nil && utf8.ValidString(decoded) {
+			return decoded
+		}
 	}
-	norm := strings.ReplaceAll(zf.Name, `\`, `/`)
+	return zf.Name
+}
+
+// openZipPossiblyZeroDisk64 falls back to patching Zip64 locator totalDisks=0 -> 1
+// in memory for archives created by tools (e.g. Bandizip/7-Zip) that omit disk=1.
+func openZipPossiblyZeroDisk64(path string) (*zip.Reader, func() error, error) {
+	rc, err := zip.OpenReader(path)
+	if err == nil {
+		return &rc.Reader, rc.Close, nil
+	}
+	if !errors.Is(err, zip.ErrFormat) {
+		return nil, nil, err
+	}
+	f, fErr := os.Open(path)
+	if fErr != nil {
+		return nil, nil, err
+	}
+	st, sErr := f.Stat()
+	if sErr != nil {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	size := st.Size()
+	locOff, ok := findZeroDiskZip64Locator(f, size)
+	if !ok {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	zr, zErr := zip.NewReader(&patchedZip64ReaderAt{r: f, patchOff: locOff + 16}, size)
+	if zErr != nil {
+		_ = f.Close()
+		return nil, nil, zErr
+	}
+	return zr, f.Close, nil
+}
+
+func findZeroDiskZip64Locator(r io.ReaderAt, size int64) (int64, bool) {
+	if size < 42 {
+		return 0, false
+	}
+	tailLen := int64(65536 + 22)
+	if tailLen > size {
+		tailLen = size
+	}
+	buf := make([]byte, tailLen)
+	if _, err := r.ReadAt(buf, size-tailLen); err != nil && err != io.EOF {
+		return 0, false
+	}
+	eocdSig := []byte{'P', 'K', 0x05, 0x06}
+	idx := bytes.LastIndex(buf, eocdSig)
+	if idx < 0 || idx+22 > len(buf) {
+		return 0, false
+	}
+	eocdOff := size - tailLen + int64(idx)
+	locOff := eocdOff - 20
+	if locOff < 0 {
+		return 0, false
+	}
+	var loc [20]byte
+	if _, err := r.ReadAt(loc[:], locOff); err != nil {
+		return 0, false
+	}
+	if loc[0] != 'P' || loc[1] != 'K' || loc[2] != 0x06 || loc[3] != 0x07 {
+		return 0, false
+	}
+	if binary.LittleEndian.Uint32(loc[4:8]) != 0 || binary.LittleEndian.Uint32(loc[16:20]) != 0 {
+		return 0, false
+	}
+	return locOff, true
+}
+
+type patchedZip64ReaderAt struct {
+	r        io.ReaderAt
+	patchOff int64
+}
+
+func (p *patchedZip64ReaderAt) ReadAt(dst []byte, off int64) (int, error) {
+	n, err := p.r.ReadAt(dst, off)
+	if n > 0 {
+		end := off + int64(n)
+		patchEnd := p.patchOff + 4
+		if off < patchEnd && end > p.patchOff {
+			var one [4]byte
+			binary.LittleEndian.PutUint32(one[:], 1)
+			for k := 0; k < 4; k++ {
+				pos := p.patchOff + int64(k)
+				if pos >= off && pos < end {
+					dst[pos-off] = one[k]
+				}
+			}
+		}
+	}
+	return n, err
+}
+
+func validateZipEntry(zf *zip.File, rawName string, allowedExts map[string]bool, lim Limits) error {
+	if zf.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("zip entry %q is a symlink (rejected)", rawName)
+	}
+	norm := strings.ReplaceAll(rawName, `\`, `/`)
 	if norm == "" || strings.HasPrefix(norm, "/") || (len(norm) >= 2 && norm[1] == ':') {
-		return fmt.Errorf("zip entry uses absolute path: %q", zf.Name)
+		return fmt.Errorf("zip entry uses absolute path: %q", rawName)
 	}
 	for _, seg := range strings.Split(norm, "/") {
 		if seg == ".." {
-			return fmt.Errorf("zip entry contains path traversal: %q", zf.Name)
+			return fmt.Errorf("zip entry contains path traversal: %q", rawName)
 		}
 	}
 	if zf.FileInfo().IsDir() {
 		return nil
 	}
 	if zf.UncompressedSize64 > uint64(lim.MaxFileBytes) {
-		return fmt.Errorf("zip entry %q exceeds max file size", zf.Name)
+		return fmt.Errorf("zip entry %q exceeds max file size", rawName)
 	}
 	// Detect zip bombs by compression ratio for non-trivial files.
 	if lim.MaxCompressionRatio > 0 && zf.UncompressedSize64 > (1<<20) {
 		comp := zf.CompressedSize64
 		if comp == 0 || zf.UncompressedSize64/comp > uint64(lim.MaxCompressionRatio) {
-			return fmt.Errorf("zip entry %q exceeds compression ratio limit", zf.Name)
+			return fmt.Errorf("zip entry %q exceeds compression ratio limit", rawName)
 		}
 	}
 	if len(allowedExts) > 0 {
 		ext := strings.ToLower(filepath.Ext(norm))
 		if !allowedExts[ext] {
-			return fmt.Errorf("file extension %q in %q is not allowed", ext, zf.Name)
+			return fmt.Errorf("%w: file extension %q in %q is not allowed", errDisallowedExt, ext, rawName)
 		}
 	}
 	return nil

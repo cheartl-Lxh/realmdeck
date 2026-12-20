@@ -42,7 +42,7 @@ func (a *Adapter) Spec() adapter.Spec {
 		Mods: adapter.ModsSpec{
 			Dir:                "mods",
 			DisabledDir:        "mods_disabled",
-			AllowedExtensions:  []string{".dll", ".xml", ".txt", ".csv", ".png", ".jpg", ".unity3d", ".json", ".bytes", ".ttf", ".otf", ".ogg", ".wav", ".mp3", ".ini", ".cfg", ".md", ".assets", ".resource"},
+			AllowedExtensions:  []string{".dll", ".xml", ".txt", ".csv", ".png", ".jpg", ".webp", ".webm", ".unity3d", ".json", ".bytes", ".ttf", ".otf", ".ogg", ".wav", ".mp3", ".ini", ".cfg", ".md", ".assets", ".resource", ".tts", ".nim", ".ins", ".mesh", ".bin", ".raw", ".ttw"},
 			ClientSyncRequired: true,
 			ModEventTypes: []string{
 				string(EventModAPIFailed),

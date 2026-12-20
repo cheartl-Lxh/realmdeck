@@ -3,11 +3,14 @@ package mods
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"github.com/cheartl-Lxh/realmdeck/internal/config"
 )
@@ -216,5 +219,104 @@ func TestInstallZipBatchUnwrapsModpackFolders(t *testing.T) {
 	installed2, err := InstallZipBatch(instDir, "multi.zip", bytes.NewReader(multi), allowed, DefaultLimits())
 	if err != nil || len(installed2) != 2 {
 		t.Fatalf("InstallZipBatch multi-top failed: len=%d err=%v", len(installed2), err)
+	}
+}
+
+func TestInstallZipBatchGBKAndSkipDisallowed(t *testing.T) {
+	instDir := t.TempDir()
+	allowed := []string{".xml", ".tts"}
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	gbkFolder, err := simplifiedchinese.GBK.NewEncoder().String("【宝箱追踪】/ModInfo.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hdr := &zip.FileHeader{Name: gbkFolder, Method: zip.Deflate, NonUTF8: true}
+	w, err := zw.CreateHeader(hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write([]byte(`<xml><Name value="ChestTracker"/><DisplayName value="宝箱追踪"/></xml>`))
+
+	for name, body := range map[string]string{
+		".Whitelist/ModInfo.xml":   `<xml><Name value="WL"/><DisplayName value="WL"/></xml>`,
+		".Whitelist/poi.tts":       "tts",
+		".Whitelist/editbin.exe":   "MZ",
+		"OnlyTools/Dev/helper.exe": "MZ",
+	} {
+		ew, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = ew.Write([]byte(body))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+
+	// Strict mode still rejects disallowed extensions.
+	if _, err := InstallZipBatch(instDir, "pack.zip", bytes.NewReader(raw), allowed, DefaultLimits()); err == nil {
+		t.Fatal("expected strict mode to reject .exe")
+	}
+
+	lim := DefaultLimits()
+	lim.SkipDisallowed = true
+	installed, err := InstallZipBatch(instDir, "pack.zip", bytes.NewReader(raw), allowed, lim)
+	if err != nil {
+		t.Fatalf("SkipDisallowed install failed: %v", err)
+	}
+	if len(installed) != 2 {
+		t.Fatalf("expected 2 valid folders (.Whitelist and 【宝箱追踪】), got %d: %+v", len(installed), installed)
+	}
+	if _, err := os.Stat(filepath.Join(instDir, "mods", "【宝箱追踪】", "ModInfo.xml")); err != nil {
+		t.Fatalf("GBK folder not extracted as UTF-8: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(instDir, "mods", ".Whitelist", "editbin.exe")); !os.IsNotExist(err) {
+		t.Fatal("disallowed .exe must never be extracted even when SkipDisallowed=true")
+	}
+	if _, err := os.Stat(filepath.Join(instDir, "mods", "OnlyTools")); !os.IsNotExist(err) {
+		t.Fatal("folder containing only disallowed files should not be created")
+	}
+
+	// Simulate Zip64 archive with non-standard totalDisks=0 in Zip64 locator.
+	z64Path := filepath.Join(t.TempDir(), "z64.zip")
+	var zbuf bytes.Buffer
+	zw2 := zip.NewWriter(&zbuf)
+	fw, _ := zw2.Create("Z64Mod/ModInfo.xml")
+	_, _ = fw.Write([]byte(`<xml><Name value="Z64Mod"/><DisplayName value="Z64Mod"/></xml>`))
+	_ = zw2.Close()
+	raw2 := zbuf.Bytes()
+	// Append a synthetic Zip64 EOCD + Locator (totalDisks=0) + EOCD with 0xffffffff offset.
+	eocdIdx := bytes.LastIndex(raw2, []byte{'P', 'K', 0x05, 0x06})
+	cdSize := binary.LittleEndian.Uint32(raw2[eocdIdx+12 : eocdIdx+16])
+	cdOff := binary.LittleEndian.Uint32(raw2[eocdIdx+16 : eocdIdx+20])
+	cdRecs := binary.LittleEndian.Uint16(raw2[eocdIdx+10 : eocdIdx+12])
+	var outBuf bytes.Buffer
+	outBuf.Write(raw2[:eocdIdx])
+	z64EocdOff := uint64(outBuf.Len())
+	var z64eocd [56]byte
+	copy(z64eocd[0:4], []byte{'P', 'K', 0x06, 0x06})
+	binary.LittleEndian.PutUint64(z64eocd[4:12], 44)
+	binary.LittleEndian.PutUint16(z64eocd[12:14], 45)
+	binary.LittleEndian.PutUint16(z64eocd[14:16], 45)
+	binary.LittleEndian.PutUint64(z64eocd[24:32], uint64(cdRecs))
+	binary.LittleEndian.PutUint64(z64eocd[32:40], uint64(cdRecs))
+	binary.LittleEndian.PutUint64(z64eocd[40:48], uint64(cdSize))
+	binary.LittleEndian.PutUint64(z64eocd[48:56], uint64(cdOff))
+	outBuf.Write(z64eocd[:])
+	var z64loc [20]byte
+	copy(z64loc[0:4], []byte{'P', 'K', 0x06, 0x07})
+	binary.LittleEndian.PutUint64(z64loc[8:16], z64EocdOff)
+	// Leave z64loc[16:20] = 0 (non-standard totalDisks=0)
+	outBuf.Write(z64loc[:])
+	eocdCopy := append([]byte(nil), raw2[eocdIdx:]...)
+	binary.LittleEndian.PutUint32(eocdCopy[16:20], 0xffffffff)
+	outBuf.Write(eocdCopy)
+	_ = os.WriteFile(z64Path, outBuf.Bytes(), 0o640)
+	installedZ64, err := InstallZipBatch(instDir, "z64.zip", bytes.NewReader(outBuf.Bytes()), allowed, DefaultLimits())
+	if err != nil || len(installedZ64) != 1 || installedZ64[0].Folder != "Z64Mod" {
+		t.Fatalf("Zip64 totalDisks=0 fallback failed: len=%d err=%v", len(installedZ64), err)
 	}
 }

@@ -87,6 +87,7 @@ const mods = ref<ModStatus[]>([])
 const modWarnings = ref<string[]>([])
 const modEvents = ref<EventEntry[]>([])
 const modFile = ref<File | null>(null)
+const skipDisallowed = ref(false)
 const pendingDelMod = ref('')
 const delModDialog = ref<HTMLDialogElement | null>(null)
 const manifestJson = ref('')
@@ -178,7 +179,8 @@ async function onUploadMod() {
   const fd = new FormData()
   fd.append('file', modFile.value)
   try {
-    const r = await api<ModStatus>(`/api/instances/${props.instanceId}/mods/upload`, {
+    const q = skipDisallowed.value ? '?skip_disallowed=true' : ''
+    const r = await api<ModStatus>(`/api/instances/${props.instanceId}/mods/upload${q}`, {
       method: 'POST',
       body: fd,
     })
@@ -383,6 +385,10 @@ async function viewInventory(playerId: string) {
         <button type="submit" class="primary">校验并安装</button>
         <button type="button" @click="onExportManifest">导出客户端清单</button>
       </form>
+      <label class="muted" style="display: inline-flex; align-items: center; gap: 0.4rem; margin-top: 0.5rem">
+        <input v-model="skipDisallowed" type="checkbox" style="width: auto" />
+        跳过整合包内非白名单附属文件（如源码/备份/.exe，仍严格拦截路径穿越/软链/压缩炸弹）
+      </label>
     </div>
 
     <p v-for="w in modWarnings" :key="w" class="banner">{{ w }}</p>

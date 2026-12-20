@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -169,23 +170,42 @@ func (s *Server) handleUploadMod(w http.ResponseWriter, r *http.Request, sess au
 		return
 	}
 	lim := mods.DefaultLimits()
-	r.Body = http.MaxBytesReader(w, r.Body, lim.MaxUploadBytes+(2<<20))
-	if err := r.ParseMultipartForm(8 << 20); err != nil {
+	skipDisallowed := r.URL.Query().Get("skip_disallowed")
+	lim.SkipDisallowed = skipDisallowed == "true" || skipDisallowed == "1"
+	r.Body = http.MaxBytesReader(w, r.Body, lim.MaxUploadBytes+(8<<20))
+	mr, err := r.MultipartReader()
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid multipart upload: " + err.Error()})
 		return
 	}
-	file, hdr, err := r.FormFile("file")
-	if err != nil {
+	var filename string
+	var filePart io.Reader
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "read multipart upload: " + err.Error()})
+			return
+		}
+		if part.FormName() == "file" {
+			filename = part.FileName()
+			filePart = part
+			break
+		}
+		_ = part.Close()
+	}
+	if filePart == nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing file field"})
 		return
 	}
-	defer func() { _ = file.Close() }()
 
-	installed, err := mods.InstallZipBatch(instDir, hdr.Filename, file, ad.Spec().Mods.AllowedExtensions, lim)
+	installed, err := mods.InstallZipBatch(instDir, filename, filePart, ad.Spec().Mods.AllowedExtensions, lim)
 	if err != nil {
 		_ = s.Store.AppendAudit(db.AuditEntry{
 			Actor: sess.Username, Role: sess.Role, Action: "upload_mod",
-			Target: id, ParamsSummary: filepath.Base(hdr.Filename), Result: "rejected: " + err.Error(),
+			Target: id, ParamsSummary: filepath.Base(filename), Result: "rejected: " + err.Error(),
 		})
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return

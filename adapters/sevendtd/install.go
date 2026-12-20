@@ -225,7 +225,7 @@ func buildSteamCMDArgs(installDir, branch, user, pass string) []string {
 	if pass != "" {
 		args = append(args, pass)
 	}
-	args = append(args, "+app_update", AppID)
+	args = append(args, "+app_info_update", "1", "+app_update", AppID)
 	if branch != "" && branch != "public" {
 		args = append(args, "-beta", branch)
 	}
