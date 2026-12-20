@@ -34,25 +34,25 @@ RealmDeck 把这些经验固化为开箱即用的工具：**单个可执行程�
 
 RealmDeck 是**单可执行文件 + 内嵌 Web 控制台**（默认仅监听 `127.0.0.1:18080`，切勿直接映射至公网）。
 
-### 1. 构建单文件（或使用已构建产物 `bin/`）
+### 方式 A：使用项目根目录一键启动脚本（推荐）
+
+- **Windows**：直接双击 [start.bat](start.bat)（或在 PowerShell 运行 `.\start.ps1`）
+- **Linux / macOS**：执行 `chmod +x start.sh && ./start.sh`
+
+脚本会自动完成：检查/编译 `bin/` 单文件 → 首次运行时交互设置管理员密码（>= 8 位）→ 打开浏览器 `http://127.0.0.1:18080` → 启动控制台。
+
+### 方式 B：手动命令启动
 
 ```bash
-# 构建内嵌前端资源（需要 Node 22 + pnpm）
+# 如需从源码编译（需要 Node 22 + pnpm 与 Go 1.26+）
 cd web && pnpm install --frozen-lockfile && pnpm build && cd ..
-
-# 编译当前平台单文件（需要 Go 1.26+）
 CGO_ENABLED=0 go build -tags embed_ui -o bin/realmdeck ./cmd/realmdeck
 ```
-
-### 2. 初始化管理员并启动控制台
 
 **Windows (PowerShell)**：
 
 ```powershell
-# 首次运行：初始化管理员账号（密码至少 8 位，通过标准输入传入）
 "YourStrongPass123" | .\bin\realmdeck-windows-amd64.exe --data-dir .\data init-admin --username admin
-
-# 启动 Web 控制面板
 .\bin\realmdeck-windows-amd64.exe --data-dir .\data serve --listen 127.0.0.1:18080
 ```
 
@@ -63,11 +63,11 @@ printf '%s\n' 'YourStrongPass123' | ./bin/realmdeck-linux-amd64 --data-dir ./dat
 ./bin/realmdeck-linux-amd64 --data-dir ./data serve --listen 127.0.0.1:18080
 ```
 
-浏览器打开 `http://127.0.0.1:18080` 登录即可：
+浏览器打开 `http://127.0.0.1:18080` 登录后按引导开服：
 1. 首次登录无实例时自动进入 **「我要开服」引导向导**（也可随时点击顶部 `+ 我要开服`）；
 2. **第 1 步 选择游戏**：七日杀（`7dtd`）或泰拉瑞亚（`tshock`）；
-3. **第 2 步 选择版本并获取服务端**：自动下载安装（7dtd 通过 SteamCMD、TShock 拉取 GitHub Release），或直接导入本机已有服务端目录；
-4. **第 3–5 步**：服务端就绪后解锁当前游戏的**世界设置 / 服务器设置**（回写 `serverconfig.xml` 或 `tshock/config.json`）与**模组/插件上传**，最后**一键开服**。
+3. **第 2 步 选择版本、安装路径与获取方式**：支持**自定义服务端盘符/路径**，可选自动下载（7dtd SteamCMD / TShock GitHub Release）、**直接关联本机已有目录（零拷贝免重下）**或复制导入；
+4. **第 3–5 步**：服务端就绪后解锁当前游戏的**世界/存档路径设置与服务器设置**（回写 `serverconfig.xml` 或 `tshock/config.json`）与**模组/插件上传**，最后**一键开服**。
 
 ## 路线图与当前状态
 
