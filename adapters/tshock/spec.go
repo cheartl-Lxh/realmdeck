@@ -84,6 +84,15 @@ func (a *Adapter) Spec() adapter.Spec {
 			InGamePermissions: "supported",
 		},
 		Runtimes: []string{"dotnet"},
+		Features: adapter.FeatureSpec{
+			Snapshots:   true,
+			Commands:    true,
+			Mods:        true,
+			ModsLabel:   "插件管理",
+			ItemCatalog: true,
+			ItemQuality: false,
+			Players:     true,
+		},
 		Setup: adapter.SetupSpec{
 			Summary:             "从 GitHub Releases 自动下载对应平台的 TShock 服务端，或导入本地已解压目录。",
 			SupportsAutoInstall: true,

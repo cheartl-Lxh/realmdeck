@@ -129,6 +129,9 @@ func TestMultiGameServerWithTShockEndToEnd(t *testing.T) {
 	if len(ads) != 2 || ads[0].ID != "7dtd" || ads[1].ID != "tshock" {
 		t.Fatalf("unexpected adapters: %+v", ads)
 	}
+	if !ads[0].Features.ItemQuality || ads[1].Features.ItemQuality || ads[1].Features.ModsLabel != "插件管理" {
+		t.Fatalf("unexpected adapter features: 7dtd=%+v tshock=%+v", ads[0].Features, ads[1].Features)
+	}
 
 	// 2. Coexisting instances get distinct non-overlapping ports across games.
 	create := func(body string) config.Instance {

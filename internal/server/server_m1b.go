@@ -353,10 +353,20 @@ func (s *Server) handleSearchItems(w http.ResponseWriter, r *http.Request, _ aut
 		return
 	}
 	q := r.URL.Query().Get("q")
+	source := r.URL.Query().Get("source")
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	items, err := s.Store.SearchItemCatalog(id, q, limit)
+	items, total, sources, err := s.Store.SearchItemCatalogFiltered(id, q, source, limit)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("X-Total-Count", strconv.Itoa(total))
+	if m := r.URL.Query().Get("meta"); m == "1" || m == "true" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"items":   items,
+			"total":   total,
+			"sources": sources,
+		})
 		return
 	}
 	writeJSON(w, http.StatusOK, items)
@@ -440,6 +450,7 @@ func (s *Server) handlePlayerAction(w http.ResponseWriter, r *http.Request, sess
 		Target  string `json:"target"`
 		Item    string `json:"item"`
 		Count   string `json:"count"`
+		Quality string `json:"quality"`
 		Message string `json:"message"`
 		Confirm bool   `json:"confirm"`
 	}
@@ -470,6 +481,7 @@ func (s *Server) handlePlayerAction(w http.ResponseWriter, r *http.Request, sess
 		Target:  req.Target,
 		Item:    req.Item,
 		Count:   req.Count,
+		Quality: req.Quality,
 		Message: req.Message,
 	})
 	if err != nil {

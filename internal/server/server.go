@@ -187,10 +187,38 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request, _ auth.Ses
 	})
 }
 
+func resolveAdapterFeatures(ad adapter.Adapter) adapter.FeatureSpec {
+	spec := ad.Spec()
+	f := spec.Features
+	if !f.Snapshots && (spec.Saves.SupportsHotBackup || spec.Saves.DefaultPathTemplate != "") {
+		f.Snapshots = true
+	}
+	if !f.Commands && len(spec.Commands) > 0 {
+		f.Commands = true
+	}
+	if !f.Mods && spec.Mods.Dir != "" {
+		f.Mods = true
+	}
+	if f.Mods && f.ModsLabel == "" {
+		f.ModsLabel = "模组管理"
+	}
+	if !f.ItemCatalog {
+		_, f.ItemCatalog = ad.(adapter.ItemCatalogProvider)
+	}
+	if !f.Players {
+		if _, ok := ad.(adapter.PlayerController); ok || spec.Players.List != "" {
+			f.Players = true
+		}
+	}
+	return f
+}
+
 func (s *Server) handleAdapters(w http.ResponseWriter, _ *http.Request, _ auth.Session) {
 	out := make([]adapter.Spec, 0, len(s.Adapters))
 	for _, a := range s.Adapters {
-		out = append(out, a.Spec())
+		sp := a.Spec()
+		sp.Features = resolveAdapterFeatures(a)
+		out = append(out, sp)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	writeJSON(w, http.StatusOK, out)

@@ -366,6 +366,10 @@ func TestM1bCommandsModsItemsAndPlayersAPIs(t *testing.T) {
 	if searchRes.Code != http.StatusOK || !strings.Contains(searchRes.Body.String(), "modBlade") {
 		t.Fatalf("items Chinese search failed: %d %s", searchRes.Code, searchRes.Body.String())
 	}
+	metaRes := do(http.MethodGet, "/api/instances/m1b-1/items?meta=1&source=DemoMod", nil, "")
+	if metaRes.Code != http.StatusOK || !strings.Contains(metaRes.Body.String(), `"sources"`) || !strings.Contains(metaRes.Body.String(), "modBlade") {
+		t.Fatalf("items meta/source search failed: %d %s", metaRes.Code, metaRes.Body.String())
+	}
 	iconRes := do(http.MethodGet, "/api/instances/m1b-1/items/icon/blade.png", nil, "")
 	if iconRes.Code != http.StatusOK || iconRes.Body.String() != "png-bytes" {
 		t.Fatalf("icon fetch failed: %d %q", iconRes.Code, iconRes.Body.String())
@@ -388,6 +392,9 @@ func TestM1bCommandsModsItemsAndPlayersAPIs(t *testing.T) {
 	}
 	if r := do(http.MethodPost, "/api/instances/m1b-1/players/action", bytes.NewBufferString(`{"action":"kick","player":"171","reason":"test","confirm":true}`), "application/json"); r.Code != http.StatusOK {
 		t.Fatalf("kick failed: %d %s", r.Code, r.Body.String())
+	}
+	if r := do(http.MethodPost, "/api/instances/m1b-1/players/action", bytes.NewBufferString(`{"action":"give_item","player":"171","item":"modBlade","count":"2","quality":"6","confirm":true}`), "application/json"); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"give 171 modBlade 2 6"`) {
+		t.Fatalf("give_item with quality failed: %d %s", r.Code, r.Body.String())
 	}
 	invRes := do(http.MethodGet, "/api/instances/m1b-1/players/171/inventory", nil, "")
 	if invRes.Code != http.StatusOK || !strings.Contains(invRes.Body.String(), "modBlade") {

@@ -1,16 +1,20 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { api } from '../api'
+import type { FeatureSpec } from './LaunchWizard.vue'
 
 const props = defineProps<{
   instanceId: string
   tab: 'commands' | 'mods' | 'items' | 'players'
+  features?: FeatureSpec
+  initialGivePlayer?: string
 }>()
 
 const emit = defineEmits<{
   notify: [msg: string]
   error: [msg: string]
   refresh: []
+  giveToPlayer: [playerId: string]
 }>()
 
 interface CommandView {
@@ -93,10 +97,16 @@ const delModDialog = ref<HTMLDialogElement | null>(null)
 const manifestJson = ref('')
 
 const itemQuery = ref('')
+const itemSource = ref('')
+const itemSources = ref<string[]>([])
+const itemTotal = ref(0)
 const items = ref<ItemEntry[]>([])
+const onlineForItems = ref<OnlinePlayer[]>([])
 const itemPlayer = ref('')
+const customItemPlayer = ref(false)
 const itemCount = ref('1')
-const pendingGiveItem = ref('')
+const itemQuality = ref('')
+const pendingGiveItem = ref<ItemEntry | null>(null)
 const giveDialog = ref<HTMLDialogElement | null>(null)
 
 const playersData = ref<PlayersResponse | null>(null)
@@ -123,7 +133,7 @@ async function loadTab() {
       modWarnings.value = r.warnings || []
       modEvents.value = r.events || []
     } else if (props.tab === 'items') {
-      await searchItems()
+      await Promise.all([searchItems(), loadOnlinePlayersForItems()])
     } else if (props.tab === 'players') {
       playersData.value = await api<PlayersResponse>(`/api/instances/${props.instanceId}/players`)
     }
@@ -131,6 +141,22 @@ async function loadTab() {
     emit('error', (e as Error).message)
   }
 }
+
+watch(() => props.initialGivePlayer, (val) => {
+  if (!val) return
+  itemPlayer.value = val
+  customItemPlayer.value = !onlineForItems.value.some((p) => p.id === val)
+}, { immediate: true })
+
+watch(() => props.instanceId, () => {
+  selectedCmdId.value = ''
+  itemQuery.value = ''
+  itemSource.value = ''
+  itemSources.value = []
+  itemQuality.value = ''
+  itemPlayer.value = props.initialGivePlayer || ''
+  customItemPlayer.value = false
+})
 
 watch(() => [props.instanceId, props.tab], () => {
   cmdOutput.value = ''
@@ -251,9 +277,47 @@ async function refreshItems() {
   }
 }
 
+async function loadOnlinePlayersForItems() {
+  if (!props.instanceId || props.features?.players === false) {
+    onlineForItems.value = []
+    return
+  }
+  try {
+    const res = await api<PlayersResponse>(`/api/instances/${props.instanceId}/players`)
+    onlineForItems.value = res.online || []
+    if (itemPlayer.value) {
+      customItemPlayer.value = !onlineForItems.value.some((p) => p.id === itemPlayer.value)
+    } else if (onlineForItems.value.length === 1) {
+      itemPlayer.value = onlineForItems.value[0].id
+      customItemPlayer.value = false
+    }
+  } catch {
+    onlineForItems.value = []
+  }
+}
+
+function onItemPlayerSelect(ev: Event) {
+  const v = (ev.target as HTMLSelectElement).value
+  if (v === '__custom__') {
+    customItemPlayer.value = true
+    if (onlineForItems.value.some((p) => p.id === itemPlayer.value)) {
+      itemPlayer.value = ''
+    }
+  } else {
+    customItemPlayer.value = false
+    itemPlayer.value = v
+  }
+}
+
 async function searchItems() {
   const q = encodeURIComponent(itemQuery.value.trim())
-  items.value = await api<ItemEntry[]>(`/api/instances/${props.instanceId}/items?q=${q}&limit=50`)
+  const src = encodeURIComponent(itemSource.value.trim())
+  const res = await api<{ items: ItemEntry[]; total: number; sources: string[] }>(
+    `/api/instances/${props.instanceId}/items?q=${q}&source=${src}&limit=50&meta=1`,
+  )
+  items.value = res.items || []
+  itemTotal.value = res.total ?? items.value.length
+  itemSources.value = res.sources || []
 }
 
 function iconUrl(iconPath: string): string | null {
@@ -262,8 +326,8 @@ function iconUrl(iconPath: string): string | null {
   return `/api/instances/${encodeURIComponent(props.instanceId)}/items/icon/${encodeURIComponent(name)}`
 }
 
-function askGiveItem(itemId: string) {
-  pendingGiveItem.value = itemId
+function askGiveItem(it: ItemEntry) {
+  pendingGiveItem.value = it
   giveDialog.value?.showModal()
 }
 
@@ -277,9 +341,10 @@ async function onGiveClose() {
       method: 'POST',
       body: JSON.stringify({
         action: 'give_item',
-        player: itemPlayer.value,
-        item: pendingGiveItem.value,
+        player: itemPlayer.value.trim(),
+        item: pendingGiveItem.value.item_id,
         count: itemCount.value || '1',
+        quality: props.features?.item_quality ? itemQuality.value : '',
         confirm: true,
       }),
     })
@@ -332,7 +397,7 @@ async function viewInventory(playerId: string) {
 </script>
 
 <template>
-  <p v-if="!instanceId" class="muted">请先在“总览与实例”创建并选择一个实例。</p>
+  <p v-if="!instanceId" class="muted">请先在“我要开服”或“总览”创建并选择一个实例。</p>
 
   <section v-else-if="tab === 'commands'" class="card">
     <h2>指令模板执行（{{ instanceId }}）</h2>
@@ -375,7 +440,7 @@ async function viewInventory(playerId: string) {
 
   <section v-else-if="tab === 'mods'">
     <div class="card" style="margin-bottom: 1rem">
-      <h2>模组上传与安全校验（{{ instanceId }}）</h2>
+      <h2>{{ features?.mods_label || '模组管理' }}与安全校验（{{ instanceId }}）</h2>
       <p class="muted">自动拦截路径穿越、符号链接、压缩炸弹与非白名单扩展名；无 <code>ModInfo.xml</code> 的配置覆盖目录不会被误删。</p>
       <form class="row" @submit.prevent="onUploadMod">
         <label for="mod-zip-input" style="margin: 0">
@@ -441,7 +506,7 @@ async function viewInventory(playerId: string) {
 
   <section v-else-if="tab === 'items'">
     <div class="card" style="margin-bottom: 1rem">
-      <h2>物品目录与刷取</h2>
+      <h2>物品目录与刷取（{{ instanceId }}）</h2>
       <div class="row" style="margin-bottom: 0.75rem">
         <search>
           <form class="row" @submit.prevent="searchItems">
@@ -456,24 +521,54 @@ async function viewInventory(playerId: string) {
               autocapitalize="none"
               spellcheck="false"
             />
+            <label for="item-source" class="visually-hidden">按来源筛选</label>
+            <select id="item-source" v-model="itemSource" @change="searchItems">
+              <option value="">全部来源（原版 + 模组）</option>
+              <option v-for="src in itemSources" :key="src" :value="src">{{ src === 'vanilla' ? '原版 (vanilla)' : src }}</option>
+            </select>
             <button type="submit" class="primary">搜索</button>
           </form>
         </search>
         <button type="button" @click="refreshItems">刷新目录索引</button>
       </div>
       <div class="row">
-        <label for="give-player" class="inline-field">目标玩家
-          <input id="give-player" v-model="itemPlayer" placeholder="玩家名或 ID" autocorrect="off" autocapitalize="none" />
+        <label for="give-player-sel" class="inline-field">目标玩家
+          <select id="give-player-sel" :value="customItemPlayer ? '__custom__' : itemPlayer" @change="onItemPlayerSelect">
+            <option value="">-- 选择在线玩家 --</option>
+            <option v-for="p in onlineForItems" :key="p.id" :value="p.id">{{ p.name }} (ID: {{ p.id }})</option>
+            <option value="__custom__">手动输入玩家名 / ID…</option>
+          </select>
         </label>
+        <input
+          v-if="customItemPlayer"
+          id="give-player"
+          v-model="itemPlayer"
+          placeholder="玩家名或 ID"
+          autocorrect="off"
+          autocapitalize="none"
+          style="width: 160px"
+        />
+        <button v-if="features?.players !== false" type="button" @click="loadOnlinePlayersForItems">刷新在线玩家</button>
         <label for="give-count" class="inline-field">数量
           <input id="give-count" v-model="itemCount" type="text" inputmode="numeric" style="width: 72px" />
+        </label>
+        <label v-if="features?.item_quality" for="give-quality" class="inline-field" :title="features?.item_quality_hint || ''">品质
+          <select id="give-quality" v-model="itemQuality" style="width: 112px">
+            <option value="">默认</option>
+            <option value="1">1 (粗糙)</option>
+            <option value="2">2 (普通)</option>
+            <option value="3">3 (优良)</option>
+            <option value="4">4 (精良)</option>
+            <option value="5">5 (史诗)</option>
+            <option value="6">6 (传奇)</option>
+          </select>
         </label>
       </div>
     </div>
 
     <div tabindex="0" role="region" aria-labelledby="items-caption" class="table-wrapper">
       <table>
-        <caption id="items-caption">物品检索结果（最多显示 50 条）</caption>
+        <caption id="items-caption">物品检索结果（当前匹配 {{ itemTotal }} 项，展示前 {{ items.length }} 条）</caption>
         <thead>
           <tr><th>图标</th><th>物品 ID</th><th>显示名称</th><th>来源</th><th>操作</th></tr>
         </thead>
@@ -486,8 +581,8 @@ async function viewInventory(playerId: string) {
             </td>
             <th>{{ it.item_id }}</th>
             <td data-label="名称">{{ it.display_name }}</td>
-            <td data-label="来源"><span class="pill">{{ it.mod_source }}</span></td>
-            <td data-label="操作"><button type="button" :disabled="!itemPlayer.trim()" @click="askGiveItem(it.item_id)">刷取</button></td>
+            <td data-label="来源"><span class="pill">{{ it.mod_source === 'vanilla' ? '原版' : it.mod_source }}</span></td>
+            <td data-label="操作"><button type="button" :disabled="!itemPlayer.trim()" @click="askGiveItem(it)">刷取</button></td>
           </tr>
         </tbody>
       </table>
@@ -495,7 +590,11 @@ async function viewInventory(playerId: string) {
 
     <dialog ref="giveDialog" aria-labelledby="give-title" @close="onGiveClose">
       <h1 id="give-title">确认刷取物品？</h1>
-      <p class="muted">向 <strong>{{ itemPlayer }}</strong> 发放 <code>{{ pendingGiveItem }}</code> × {{ itemCount || '1' }}。</p>
+      <p class="muted">
+        向 <strong>{{ itemPlayer }}</strong> 发放
+        <strong>{{ pendingGiveItem?.display_name || pendingGiveItem?.item_id }}</strong>
+        (<code>{{ pendingGiveItem?.item_id }}</code>) × {{ itemCount || '1' }}<template v-if="features?.item_quality && itemQuality">（品质 {{ itemQuality }}）</template>。
+      </p>
       <form method="dialog" class="row">
         <button value="cancel" autofocus>取消</button>
         <button value="confirm" class="primary">确认发放</button>
@@ -532,6 +631,7 @@ async function viewInventory(playerId: string) {
             <td data-label="坐标"><code>{{ p.pos || '-' }}</code></td>
             <td data-label="延迟">{{ p.ping ?? '-' }} ms</td>
             <td data-label="操作" class="row">
+              <button v-if="features?.item_catalog !== false && playersData.capabilities.actions.give_item" type="button" class="primary" @click="emit('giveToPlayer', p.id)">刷取物品</button>
               <button v-if="playersData.serverkit?.inventory_available" type="button" @click="viewInventory(p.id)">背包</button>
               <button v-if="playersData.capabilities.actions.kick" type="button" class="danger" @click="askPlayerAction('kick', p.id)">踢出</button>
               <button v-if="playersData.capabilities.actions.mute" type="button" @click="askPlayerAction('mute', p.id)">禁言</button>

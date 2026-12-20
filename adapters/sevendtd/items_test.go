@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/cheartl-Lxh/realmdeck/internal/adapter"
 )
 
 func TestBuildItemCatalogXPathExtendsAndIcons(t *testing.T) {
@@ -75,5 +77,31 @@ func TestBuildItemCatalogXPathExtendsAndIcons(t *testing.T) {
 	}
 	if _, err := ResolveIconFile(srvDir, modsDir, "../secret.png"); err == nil {
 		t.Fatal("expected path traversal rejection on icon lookup")
+	}
+}
+
+func TestBuildPlayerActionGiveQuality(t *testing.T) {
+	ad := NewAdapter()
+	cmd, params, err := ad.BuildPlayerAction(adapter.PlayerActionRequest{
+		Action:  "give_item",
+		Player:  "171",
+		Item:    "gunHandgunT1Pistol",
+		Count:   "1",
+		Quality: "6",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cmd.Template != "give {{player}} {{item}} {{count}} {{quality}}" || params["quality"] != "6" {
+		t.Fatalf("unexpected command/params: %+v %+v", cmd, params)
+	}
+
+	if _, _, err := ad.BuildPlayerAction(adapter.PlayerActionRequest{
+		Action:  "give_item",
+		Player:  "171",
+		Item:    "gunHandgunT1Pistol",
+		Quality: "bad",
+	}); err == nil {
+		t.Fatal("expected invalid quality error")
 	}
 }

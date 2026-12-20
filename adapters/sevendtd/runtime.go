@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -244,6 +245,14 @@ func (a *Adapter) BuildPlayerAction(req adapter.PlayerActionRequest) (adapter.Co
 		count := strings.TrimSpace(req.Count)
 		if count == "" {
 			count = "1"
+		}
+		if q := strings.TrimSpace(req.Quality); q != "" {
+			qv, err := strconv.Atoi(q)
+			if err != nil || qv <= 0 {
+				return adapter.Command{}, nil, fmt.Errorf("invalid item quality %q", req.Quality)
+			}
+			return adapter.Command{ID: "give", Template: `give {{player}} {{item}} {{count}} {{quality}}`},
+				map[string]string{"player": req.Player, "item": req.Item, "count": count, "quality": q}, nil
 		}
 		return adapter.Command{ID: "give", Template: `give {{player}} {{item}} {{count}}`},
 			map[string]string{"player": req.Player, "item": req.Item, "count": count}, nil

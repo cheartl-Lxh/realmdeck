@@ -20,7 +20,20 @@ type Spec struct {
 	Commands  []Command   `yaml:"commands" json:"commands"`
 	Console   ConsoleSpec `yaml:"console" json:"console"`
 	Runtimes  []string    `yaml:"runtimes" json:"runtimes"`
+	Features  FeatureSpec `yaml:"features,omitempty" json:"features,omitempty"`
 	Setup     SetupSpec   `yaml:"setup,omitempty" json:"setup,omitempty"`
+}
+
+// FeatureSpec declares UI-visible operational capabilities for a game adapter.
+type FeatureSpec struct {
+	Snapshots       bool   `yaml:"snapshots" json:"snapshots"`
+	Commands        bool   `yaml:"commands" json:"commands"`
+	Mods            bool   `yaml:"mods" json:"mods"`
+	ModsLabel       string `yaml:"mods_label,omitempty" json:"mods_label,omitempty"`
+	ItemCatalog     bool   `yaml:"item_catalog" json:"item_catalog"`
+	ItemQuality     bool   `yaml:"item_quality" json:"item_quality"`
+	ItemQualityHint string `yaml:"item_quality_hint,omitempty" json:"item_quality_hint,omitempty"`
+	Players         bool   `yaml:"players" json:"players"`
 }
 
 // SetupSpec declares game-specific onboarding steps, versions, and config fields for the launch wizard.
@@ -174,6 +187,7 @@ type PlayerActionRequest struct {
 	Target  string
 	Item    string
 	Count   string
+	Quality string
 	Message string
 }
 

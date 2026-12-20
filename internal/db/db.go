@@ -451,26 +451,61 @@ func (s *Store) ReplaceItemCatalog(instanceID string, items []ItemCatalogEntry) 
 }
 
 func (s *Store) SearchItemCatalog(instanceID, query string, limit int) ([]ItemCatalogEntry, error) {
+	items, _, _, err := s.SearchItemCatalogFiltered(instanceID, query, "", limit)
+	return items, err
+}
+
+func (s *Store) SearchItemCatalogFiltered(instanceID, query, modSource string, limit int) ([]ItemCatalogEntry, int, []string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	q := "%" + strings.TrimSpace(query) + "%"
-	var rows *sql.Rows
-	var err error
-	if strings.TrimSpace(query) == "" {
-		rows, err = s.sql.Query(`
-			SELECT item_id, display_name, icon_path, mod_source, updated_at
-			FROM item_catalog WHERE instance_id = ? ORDER BY item_id ASC LIMIT ?
-		`, instanceID, limit)
-	} else {
-		rows, err = s.sql.Query(`
-			SELECT item_id, display_name, icon_path, mod_source, updated_at
-			FROM item_catalog WHERE instance_id = ? AND (item_id LIKE ? OR display_name LIKE ?)
-			ORDER BY item_id ASC LIMIT ?
-		`, instanceID, q, q, limit)
+	trimmedQ := strings.TrimSpace(query)
+	trimmedSrc := strings.TrimSpace(modSource)
+
+	where := []string{"instance_id = ?"}
+	args := []any{instanceID}
+	if trimmedQ != "" {
+		like := "%" + trimmedQ + "%"
+		where = append(where, "(item_id LIKE ? OR display_name LIKE ?)")
+		args = append(args, like, like)
 	}
+	if trimmedSrc != "" {
+		where = append(where, "mod_source = ?")
+		args = append(args, trimmedSrc)
+	}
+	whereSQL := strings.Join(where, " AND ")
+
+	var total int
+	if err := s.sql.QueryRow("SELECT COUNT(*) FROM item_catalog WHERE "+whereSQL, args...).Scan(&total); err != nil {
+		return nil, 0, nil, err
+	}
+
+	srcRows, err := s.sql.Query(`
+		SELECT DISTINCT mod_source FROM item_catalog WHERE instance_id = ? ORDER BY mod_source ASC
+	`, instanceID)
 	if err != nil {
-		return nil, err
+		return nil, 0, nil, err
+	}
+	sources := []string{}
+	for srcRows.Next() {
+		var src string
+		if err := srcRows.Scan(&src); err != nil {
+			_ = srcRows.Close()
+			return nil, 0, nil, err
+		}
+		if src != "" {
+			sources = append(sources, src)
+		}
+	}
+	_ = srcRows.Close()
+
+	listArgs := append(append([]any{}, args...), limit)
+	rows, err := s.sql.Query(
+		"SELECT item_id, display_name, icon_path, mod_source, updated_at FROM item_catalog WHERE "+whereSQL+" ORDER BY item_id ASC LIMIT ?",
+		listArgs...,
+	)
+	if err != nil {
+		return nil, 0, nil, err
 	}
 	defer func() { _ = rows.Close() }()
 
@@ -478,11 +513,11 @@ func (s *Store) SearchItemCatalog(instanceID, query string, limit int) ([]ItemCa
 	for rows.Next() {
 		var it ItemCatalogEntry
 		if err := rows.Scan(&it.ItemID, &it.DisplayName, &it.IconPath, &it.ModSource, &it.UpdatedAt); err != nil {
-			return nil, err
+			return nil, 0, nil, err
 		}
 		out = append(out, it)
 	}
-	return out, rows.Err()
+	return out, total, sources, rows.Err()
 }
 
 type UserRecord struct {

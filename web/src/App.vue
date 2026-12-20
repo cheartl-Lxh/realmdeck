@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from './api'
 import InstanceOps from './components/InstanceOps.vue'
-import LaunchWizard, { type AdapterInfo } from './components/LaunchWizard.vue'
+import LaunchWizard, { type AdapterInfo, type FeatureSpec } from './components/LaunchWizard.vue'
 
 interface InstanceSummary {
   id: string
@@ -70,11 +70,14 @@ interface RuntimeStatus {
   last_snapshot_at?: string
 }
 
-type TabKey = 'wizard' | 'instances' | 'snapshots' | 'commands' | 'mods' | 'items' | 'players' | 'space'
+type TabKey = 'overview' | 'manage' | 'wizard'
+type ManageSubTab = 'snapshots' | 'players' | 'items' | 'mods' | 'commands'
 
 const user = ref<{ username: string; role: string } | null>(null)
 const checking = ref(true)
-const tab = ref<TabKey>('instances')
+const tab = ref<TabKey>('overview')
+const manageTab = ref<ManageSubTab>('snapshots')
+const giveTargetPlayer = ref('')
 const notice = ref('')
 const errMsg = ref('')
 
@@ -104,16 +107,33 @@ const pendingRollback = ref('')
 const editWorld = ref({ id: '', game_world: '', game_name: '', old_world: '', old_name: '' })
 const worldChangeNeedsConfirm = ref(false)
 
-const tabItems: { key: TabKey; label: string }[] = [
+const tabItems = computed<{ key: TabKey; label: string }[]>(() => [
+  { key: 'overview', label: '总览' },
+  { key: 'manage', label: selectedId.value ? `管理实例（${selectedId.value}）` : '管理实例' },
   { key: 'wizard', label: '我要开服' },
-  { key: 'instances', label: '总览与实例' },
-  { key: 'snapshots', label: '存档快照' },
-  { key: 'commands', label: '指令模板' },
-  { key: 'mods', label: '模组管理' },
-  { key: 'items', label: '物品目录' },
-  { key: 'players', label: '玩家管理' },
-  { key: 'space', label: '空间与审计' },
-]
+])
+
+const selectedInstance = computed(() => instances.value.find((i) => i.id === selectedId.value) || null)
+const selectedAdapter = computed(() =>
+  selectedInstance.value ? adapters.value.find((a) => a.id === selectedInstance.value!.game) || null : null,
+)
+const selectedFeatures = computed<FeatureSpec>(() => selectedAdapter.value?.features || {})
+const manageSubTabs = computed<{ key: ManageSubTab; label: string }[]>(() => {
+  const f = selectedFeatures.value
+  const list: { key: ManageSubTab; label: string }[] = []
+  if (f.snapshots !== false) list.push({ key: 'snapshots', label: '存档快照' })
+  if (f.players !== false) list.push({ key: 'players', label: '玩家管理' })
+  if (f.item_catalog !== false) list.push({ key: 'items', label: '物品目录' })
+  if (f.mods !== false) list.push({ key: 'mods', label: f.mods_label || '模组管理' })
+  if (f.commands !== false) list.push({ key: 'commands', label: '指令模板' })
+  return list
+})
+
+watch(manageSubTabs, (tabs) => {
+  if (tabs.length > 0 && !tabs.some((t) => t.key === manageTab.value)) {
+    manageTab.value = tabs[0].key
+  }
+}, { immediate: true })
 
 function fmtPorts(raw: string): string {
   try {
@@ -172,7 +192,9 @@ async function loadAll() {
     initializedLanding.value = true
     if (list.length === 0) tab.value = 'wizard'
   }
-  if (!selectedId.value && list.length > 0) selectedId.value = list[0].id
+  if (!selectedId.value || !list.some((i) => i.id === selectedId.value)) {
+    selectedId.value = list[0]?.id || ''
+  }
   if (selectedId.value) {
     const [snaps, rt] = await Promise.all([
       api<SnapshotItem[]>(`/api/instances/${selectedId.value}/snapshots`),
@@ -218,15 +240,22 @@ async function onCreateInstance() {
   }
 }
 
-async function onSelectInstance(id: string, nextTab?: TabKey) {
+async function onSelectInstance(id: string, enterManage = false, subTab?: ManageSubTab) {
   selectedId.value = id
-  if (nextTab) tab.value = nextTab
+  giveTargetPlayer.value = ''
+  if (enterManage) tab.value = 'manage'
+  if (subTab) manageTab.value = subTab
   const [snaps, rt] = await Promise.all([
     api<SnapshotItem[]>(`/api/instances/${id}/snapshots`),
     api<RuntimeStatus>(`/api/instances/${id}/runtime`).catch(() => null),
   ])
   snapshots.value = snaps
   runtimeInfo.value = rt
+}
+
+function onGiveToPlayer(playerId: string) {
+  giveTargetPlayer.value = playerId
+  manageTab.value = 'items'
 }
 
 async function onLifecycle(id: string, action: 'start' | 'stop' | 'restart') {
@@ -354,7 +383,7 @@ function startStatusPoll(id: string) {
 
 async function onWizardStarted(id: string) {
   selectedId.value = id
-  tab.value = 'instances'
+  tab.value = 'manage'
   await loadAll()
   startStatusPoll(id)
 }
@@ -451,25 +480,25 @@ onMounted(async () => {
         @started="onWizardStarted"
       />
 
-      <section v-else-if="tab === 'instances'" role="tabpanel" aria-labelledby="tab-instances">
+      <section v-else-if="tab === 'overview'" role="tabpanel" aria-labelledby="tab-overview">
         <div class="grid" v-if="space">
           <div class="card"><div class="muted">磁盘剩余空间</div><div class="metric">{{ fmtBytes(space.free_bytes) }}</div></div>
           <div class="card"><div class="muted">实例总数</div><div class="metric">{{ instances.length }}</div></div>
-          <div class="card"><div class="muted">备份占用</div><div class="metric">{{ fmtBytes(space.breakdown.backups_bytes) }}</div></div>
-          <div class="card" v-if="runtimeInfo"><div class="muted">{{ selectedId }} 内存 RSS</div><div class="metric">{{ runtimeInfo.memory_mb }} MB</div></div>
+          <div class="card"><div class="muted">实例程序与存档</div><div class="metric">{{ fmtBytes(space.breakdown.instances_bytes) }}</div></div>
+          <div class="card"><div class="muted">快照备份 / 日志</div><div class="metric">{{ fmtBytes(space.breakdown.backups_bytes) }} · {{ fmtBytes(space.breakdown.logs_bytes) }}</div></div>
         </div>
         <div class="row" style="margin-bottom: 0.75rem">
           <button type="button" class="primary" @click="openWizard('')">我要开服（分步向导）</button>
           <button type="button" @click="createDialog?.showModal()">快速新建实例</button>
         </div>
-        <div tabindex="0" role="region" aria-labelledby="inst-caption" class="table-wrapper">
+        <div tabindex="0" role="region" aria-labelledby="inst-caption" class="table-wrapper" style="margin-bottom: 1rem">
           <table>
-            <caption id="inst-caption">实例列表（端口由适配器自动错开）</caption>
+            <caption id="inst-caption">实例总览（点击“进入管理”打开该游戏专属控制台）</caption>
             <thead>
               <tr><th>ID</th><th>游戏</th><th>世界 / 存档名</th><th>端口</th><th>状态</th><th>操作</th></tr>
             </thead>
             <tbody>
-              <tr v-if="instances.length === 0"><td colspan="6" class="muted">暂无实例，点击“新建实例”创建。</td></tr>
+              <tr v-if="instances.length === 0"><td colspan="6" class="muted">暂无实例，点击“我要开服”创建。</td></tr>
               <tr v-for="inst in instances" :key="inst.id">
                 <th>{{ inst.id }}</th>
                 <td data-label="游戏">{{ inst.game }} · {{ inst.version }}</td>
@@ -477,67 +506,20 @@ onMounted(async () => {
                 <td data-label="端口"><code>{{ fmtPorts(inst.ports_json) }}</code></td>
                 <td data-label="状态"><span class="pill">{{ inst.status }}<template v-if="inst.pid"> ({{ inst.pid }})</template></span></td>
                 <td data-label="操作" class="row">
-                  <button type="button" @click="openWizard(inst.id)">配置向导</button>
+                  <button type="button" class="primary" @click="onSelectInstance(inst.id, true)">进入管理</button>
                   <button type="button" @click="onLifecycle(inst.id, 'start')">启动</button>
                   <button type="button" @click="onLifecycle(inst.id, 'stop')">停服</button>
-                  <button type="button" @click="onSelectInstance(inst.id, 'snapshots')">快照</button>
+                  <button type="button" @click="openWizard(inst.id)">配置向导</button>
                   <button type="button" @click="openEditWorld(inst)">改世界名</button>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
-      </section>
 
-      <section v-else-if="tab === 'snapshots'" role="tabpanel" aria-labelledby="tab-snapshots">
-        <div class="row" style="margin-bottom: 0.75rem">
-          <label for="snap-inst-select" class="visually-hidden">选择实例</label>
-          <select id="snap-inst-select" v-model="selectedId" @change="onSelectInstance(selectedId)">
-            <option v-for="inst in instances" :key="inst.id" :value="inst.id">{{ inst.id }}</option>
-          </select>
-          <button type="button" class="primary" :disabled="!selectedId" @click="onCreateSnapshot">立即创建快照</button>
-        </div>
-        <div tabindex="0" role="region" aria-labelledby="snap-caption" class="table-wrapper">
-          <table>
-            <caption id="snap-caption">存档快照（回滚前会自动生成 prerollback 备份）</caption>
-            <thead>
-              <tr><th>目录（UTC）</th><th>触发方式</th><th>包含世界</th><th>大小</th><th>操作</th></tr>
-            </thead>
-            <tbody>
-              <tr v-if="snapshots.length === 0"><td colspan="5" class="muted">当前实例暂无快照。</td></tr>
-              <tr v-for="sn in snapshots" :key="sn.dir_name">
-                <th>{{ sn.dir_name }}</th>
-                <td data-label="触发方式">{{ sn.manifest.trigger_reason }}</td>
-                <td data-label="包含世界">{{ sn.manifest.worlds?.join(', ') || '-' }}</td>
-                <td data-label="大小">{{ fmtBytes(sn.size_bytes) }}</td>
-                <td data-label="操作"><button type="button" class="danger" @click="askRollback(sn.dir_name)">回滚至此</button></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <div v-else-if="tab === 'commands' || tab === 'mods' || tab === 'items' || tab === 'players'" role="tabpanel" :aria-labelledby="`tab-${tab}`">
-        <div v-if="instances.length > 0" class="row" style="margin-bottom: 0.75rem">
-          <label for="ops-inst-select" class="inline-field">当前实例
-            <select id="ops-inst-select" v-model="selectedId" @change="onSelectInstance(selectedId)">
-              <option v-for="inst in instances" :key="inst.id" :value="inst.id">{{ inst.id }}</option>
-            </select>
-          </label>
-        </div>
-        <InstanceOps :instance-id="selectedId" :tab="tab" @notify="onNotify" @error="onError" @refresh="loadAll" />
-      </div>
-
-      <section v-else role="tabpanel" aria-labelledby="tab-space">
-        <div class="grid" v-if="space">
-          <div class="card"><div class="muted">实例程序与存档</div><div class="metric">{{ fmtBytes(space.breakdown.instances_bytes) }}</div></div>
-          <div class="card"><div class="muted">共享运行时</div><div class="metric">{{ fmtBytes(space.breakdown.runtimes_bytes) }}</div></div>
-          <div class="card"><div class="muted">快照备份</div><div class="metric">{{ fmtBytes(space.breakdown.backups_bytes) }}</div></div>
-          <div class="card"><div class="muted">日志</div><div class="metric">{{ fmtBytes(space.breakdown.logs_bytes) }}</div></div>
-        </div>
         <div tabindex="0" role="region" aria-labelledby="event-caption" class="table-wrapper" style="margin-bottom: 1rem">
           <table>
-            <caption id="event-caption">运行事件与哨兵记录</caption>
+            <caption id="event-caption">全局运行事件与哨兵记录</caption>
             <thead>
               <tr><th>时间</th><th>实例</th><th>事件类型</th><th>详情</th></tr>
             </thead>
@@ -570,6 +552,91 @@ onMounted(async () => {
             </tbody>
           </table>
         </div>
+      </section>
+
+      <section v-else-if="tab === 'manage'" role="tabpanel" aria-labelledby="tab-manage">
+        <div v-if="!selectedInstance" class="card">
+          <p class="muted" style="margin: 0 0 0.75rem">暂无可管理的实例，请先通过「我要开服」创建服务器。</p>
+          <button type="button" class="primary" @click="openWizard('')">前往我要开服</button>
+        </div>
+
+        <template v-else>
+          <div class="card" style="margin-bottom: 0.85rem">
+            <div class="row" style="justify-content: space-between; margin-bottom: 0.5rem">
+              <div class="row">
+                <label for="manage-inst-select" class="inline-field">切换实例
+                  <select id="manage-inst-select" v-model="selectedId" @change="onSelectInstance(selectedId, true)">
+                    <option v-for="inst in instances" :key="inst.id" :value="inst.id">{{ inst.id }} ({{ inst.game }})</option>
+                  </select>
+                </label>
+                <span class="pill">{{ selectedAdapter?.name || selectedInstance.game }} · {{ selectedInstance.version }}</span>
+                <span class="pill">{{ selectedInstance.status }}<template v-if="selectedInstance.pid"> · PID {{ selectedInstance.pid }}</template></span>
+                <span v-if="runtimeInfo?.memory_mb" class="pill">内存 {{ runtimeInfo.memory_mb }} MB</span>
+              </div>
+              <div class="row">
+                <button type="button" class="primary" @click="onLifecycle(selectedInstance.id, 'start')">启动</button>
+                <button type="button" @click="onLifecycle(selectedInstance.id, 'stop')">停服</button>
+                <button type="button" @click="onLifecycle(selectedInstance.id, 'restart')">重启</button>
+                <button type="button" @click="openWizard(selectedInstance.id)">配置向导</button>
+                <button type="button" @click="openEditWorld(selectedInstance)">改世界名</button>
+                <button type="button" @click="tab = 'overview'">返回总览</button>
+              </div>
+            </div>
+            <div class="muted">
+              世界：<code>{{ selectedInstance.game_world || '-' }} / {{ selectedInstance.game_name || '-' }}</code>
+              · 端口：<code>{{ fmtPorts(selectedInstance.ports_json) }}</code>
+            </div>
+          </div>
+
+          <div class="tablist" role="tablist" aria-label="实例功能面板">
+            <button
+              v-for="st in manageSubTabs"
+              :key="st.key"
+              :id="`subtab-${st.key}`"
+              type="button"
+              role="tab"
+              :aria-selected="manageTab === st.key"
+              @click="manageTab = st.key"
+            >{{ st.label }}</button>
+          </div>
+
+          <div v-if="manageTab === 'snapshots'" role="tabpanel" aria-labelledby="subtab-snapshots">
+            <div class="row" style="margin-bottom: 0.75rem">
+              <button type="button" class="primary" @click="onCreateSnapshot">立即创建快照</button>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="snap-caption" class="table-wrapper">
+              <table>
+                <caption id="snap-caption">存档快照（回滚前会自动生成 prerollback 备份）</caption>
+                <thead>
+                  <tr><th>目录（UTC）</th><th>触发方式</th><th>包含世界</th><th>大小</th><th>操作</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-if="snapshots.length === 0"><td colspan="5" class="muted">当前实例暂无快照。</td></tr>
+                  <tr v-for="sn in snapshots" :key="sn.dir_name">
+                    <th>{{ sn.dir_name }}</th>
+                    <td data-label="触发方式">{{ sn.manifest.trigger_reason }}</td>
+                    <td data-label="包含世界">{{ sn.manifest.worlds?.join(', ') || '-' }}</td>
+                    <td data-label="大小">{{ fmtBytes(sn.size_bytes) }}</td>
+                    <td data-label="操作"><button type="button" class="danger" @click="askRollback(sn.dir_name)">回滚至此</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div v-else role="tabpanel" :aria-labelledby="`subtab-${manageTab}`">
+            <InstanceOps
+              :instance-id="selectedInstance.id"
+              :tab="manageTab"
+              :features="selectedFeatures"
+              :initial-give-player="giveTargetPlayer"
+              @notify="onNotify"
+              @error="onError"
+              @refresh="loadAll"
+              @give-to-player="onGiveToPlayer"
+            />
+          </div>
+        </template>
       </section>
 
       <dialog ref="createDialog" aria-labelledby="create-title">

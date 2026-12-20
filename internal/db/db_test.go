@@ -95,10 +95,16 @@ func TestOpenSyncAuditAndJobRecovery(t *testing.T) {
 	if err := st.RecordSnapshot("7dtd-main", "20261218-120000Z", "bak/snap", 123, "scheduled_6h", "hash"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.ReplaceItemCatalog("7dtd-main", []ItemCatalogEntry{{ItemID: "modBlade", DisplayName: "模组光剑", IconPath: "loose:blade.png", ModSource: "DemoMod"}}); err != nil {
+	if err := st.ReplaceItemCatalog("7dtd-main", []ItemCatalogEntry{
+		{ItemID: "modBlade", DisplayName: "模组光剑", IconPath: "loose:blade.png", ModSource: "DemoMod"},
+		{ItemID: "wood", DisplayName: "木头", ModSource: "vanilla"},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if items, err := st.SearchItemCatalog("7dtd-main", "光剑", 10); err != nil || len(items) != 1 || items[0].ItemID != "modBlade" {
 		t.Fatalf("SearchItemCatalog mismatch: %+v err=%v", items, err)
+	}
+	if items, total, sources, err := st.SearchItemCatalogFiltered("7dtd-main", "", "DemoMod", 10); err != nil || total != 1 || len(items) != 1 || len(sources) != 2 {
+		t.Fatalf("SearchItemCatalogFiltered mismatch: items=%+v total=%d sources=%+v err=%v", items, total, sources, err)
 	}
 }

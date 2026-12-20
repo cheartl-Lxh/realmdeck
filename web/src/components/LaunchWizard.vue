@@ -46,11 +46,23 @@ export interface PortSpecInfo {
   count: number
 }
 
+export interface FeatureSpec {
+  snapshots?: boolean
+  commands?: boolean
+  mods?: boolean
+  mods_label?: string
+  item_catalog?: boolean
+  item_quality?: boolean
+  item_quality_hint?: string
+  players?: boolean
+}
+
 export interface AdapterInfo {
   id: string
   name: string
   ports?: PortSpecInfo[]
   runtimes?: string[]
+  features?: FeatureSpec
   setup?: SetupSpec
 }
 
@@ -697,10 +709,20 @@ async function launchServer() {
 
     <!-- Step 4: Optional Mods / Plugins -->
     <div v-else-if="step === 4">
-      <InstanceOps :instance-id="instanceId" tab="mods" @notify="(m) => emit('notify', m)" @error="(m) => emit('error', m)" @refresh="emit('refresh')" />
+      <template v-if="activeAdapter?.features?.mods !== false">
+        <InstanceOps
+          :instance-id="instanceId"
+          tab="mods"
+          :features="activeAdapter?.features"
+          @notify="(m) => emit('notify', m)"
+          @error="(m) => emit('error', m)"
+          @refresh="emit('refresh')"
+        />
+      </template>
+      <p v-else class="banner">当前游戏适配器无需额外配置模组/插件，可直接进入下一步开服。</p>
       <div class="row" style="margin-top: 0.85rem">
         <button type="button" @click="goStep(3)">← 上一步</button>
-        <button type="button" class="primary" @click="goStep(5)">完成模组配置，前往开服 →</button>
+        <button type="button" class="primary" @click="goStep(5)">完成{{ activeAdapter?.features?.mods_label || '模组配置' }}，前往开服 →</button>
       </div>
     </div>
 

@@ -82,6 +82,16 @@ func (a *Adapter) Spec() adapter.Spec {
 			InGamePermissions: "limited",
 		},
 		Runtimes: []string{"steamcmd"},
+		Features: adapter.FeatureSpec{
+			Snapshots:       true,
+			Commands:        true,
+			Mods:            true,
+			ModsLabel:       "模组管理",
+			ItemCatalog:     true,
+			ItemQuality:     true,
+			ItemQualityHint: "1-6（武器/工具/护甲可指定品质，留空按默认）",
+			Players:         true,
+		},
 		Setup: adapter.SetupSpec{
 			Summary:             "通过 SteamCMD（AppID 294420）下载七日杀专用服务端，或导入本机已安装的服务端目录。",
 			SupportsAutoInstall: true,
