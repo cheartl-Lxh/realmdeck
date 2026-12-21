@@ -1,6 +1,12 @@
 # RealmDeck（多游戏开服器）
 
-一个面向个人闲置电脑与自用多实例服务器的跨平台（Windows / Linux）游戏服务端管理工具。
+[![CI](https://github.com/cheartl-Lxh/realmdeck/actions/workflows/ci.yml/badge.svg)](https://github.com/cheartl-Lxh/realmdeck/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/cheartl-Lxh/realmdeck)](https://github.com/cheartl-Lxh/realmdeck/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+面向个人闲置电脑与自用多实例服务器的跨平台（Windows / Linux）单文件游戏服务端控制台：**Go + Vue 3 内嵌界面**，目前已内置支持 **七日杀（7DTD）**、**泰拉瑞亚（tModLoader + Steam 创意工坊）** 与 **我的世界（Minecraft + `.mrpack` 客户端整合包转服务端）**。
+
+> 可直接前往 [Releases](https://github.com/cheartl-Lxh/realmdeck/releases/latest) 下载 `realmdeck-windows-amd64.exe` 或 `realmdeck-linux-amd64` 预编译单文件（附 `SHA256SUMS.txt`）。
 
 ## 为什么要做这个项目
 
@@ -93,7 +99,7 @@ printf '%s\n' 'YourStrongPass123' | ./bin/realmdeck-linux-amd64 --data-dir ./dat
 
 ## 状态
 
-- 当前版本基线：**`0.5.0-m2`（含 M2.5 / M3 核心）**（20 个 Go 测试包全绿，Windows / Linux 单二进制交叉构建通过），详报见 [status-report.md](docs/00-pm/status-report.md) 与 [change-log.md](docs/00-pm/change-log.md)。
+- 当前版本基线：**`0.6.0-m3`**（20 个 Go 测试包全绿，Windows / Linux 单二进制交叉构建通过），详报见 [status-report.md](docs/00-pm/status-report.md) 与 [change-log.md](docs/00-pm/change-log.md)。
 
 ## License
 

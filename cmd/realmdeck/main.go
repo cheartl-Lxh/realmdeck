@@ -25,7 +25,7 @@ import (
 	"github.com/cheartl-Lxh/realmdeck/web"
 )
 
-const version = "0.5.0-m2"
+const version = "0.6.0-m3"
 
 func main() {
 	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
