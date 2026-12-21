@@ -76,6 +76,7 @@ type ManageSubTab = 'snapshots' | 'players' | 'items' | 'mods' | 'commands'
 const user = ref<{ username: string; role: string } | null>(null)
 const checking = ref(true)
 const tab = ref<TabKey>('overview')
+const overviewLogTab = ref<'events' | 'audit'>('events')
 const manageTab = ref<ManageSubTab>('snapshots')
 const giveTargetPlayer = ref('')
 const notice = ref('')
@@ -118,6 +119,17 @@ const selectedAdapter = computed(() =>
   selectedInstance.value ? adapters.value.find((a) => a.id === selectedInstance.value!.game) || null : null,
 )
 const selectedFeatures = computed<FeatureSpec>(() => selectedAdapter.value?.features || {})
+const activeTheme = computed(() => {
+  if (tab.value === 'manage' && selectedInstance.value) {
+    return selectedFeatures.value.theme || selectedInstance.value.game || 'lobby'
+  }
+  return 'lobby'
+})
+const themeBadge = computed(() => {
+  if (activeTheme.value === '7dtd') return '☣ 血月废土终端 · 7 Days to Die'
+  if (activeTheme.value === 'tshock') return '🌲 晶洞翠绿秘境 · Terraria / TShock'
+  return '✦ 星际指挥大厅 · 多游戏开服控制台'
+})
 const manageSubTabs = computed<{ key: ManageSubTab; label: string }[]>(() => {
   const f = selectedFeatures.value
   const list: { key: ManageSubTab; label: string }[] = []
@@ -243,6 +255,8 @@ async function onCreateInstance() {
 async function onSelectInstance(id: string, enterManage = false, subTab?: ManageSubTab) {
   selectedId.value = id
   giveTargetPlayer.value = ''
+  notice.value = ''
+  errMsg.value = ''
   if (enterManage) tab.value = 'manage'
   if (subTab) manageTab.value = subTab
   const [snaps, rt] = await Promise.all([
@@ -413,6 +427,7 @@ onMounted(async () => {
 </script>
 
 <template>
+  <div class="app-stage" :data-theme="activeTheme">
   <main class="shell">
     <p v-if="checking" class="muted">正在连接 RealmDeck…</p>
 
@@ -437,7 +452,7 @@ onMounted(async () => {
       <header class="topbar">
         <div class="brand">
           <h1>RealmDeck</h1>
-          <span class="muted">跨平台多游戏开服器 · M2</span>
+          <span class="pill theme-badge">{{ themeBadge }}</span>
         </div>
         <div class="row">
           <button type="button" class="primary" @click="openWizard('')">+ 我要开服</button>
@@ -501,10 +516,13 @@ onMounted(async () => {
               <tr v-if="instances.length === 0"><td colspan="6" class="muted">暂无实例，点击“我要开服”创建。</td></tr>
               <tr v-for="inst in instances" :key="inst.id">
                 <th>{{ inst.id }}</th>
-                <td data-label="游戏">{{ inst.game }} · {{ inst.version }}</td>
+                <td data-label="游戏">
+                  <span class="pill game-chip" :data-game="inst.game">{{ inst.game === '7dtd' ? '☣ 7DTD' : inst.game === 'tshock' ? '🌲 TShock' : inst.game }}</span>
+                  <span class="muted"> · {{ inst.version }}</span>
+                </td>
                 <td data-label="世界">{{ inst.game_world || '-' }} / {{ inst.game_name || '-' }}</td>
                 <td data-label="端口"><code>{{ fmtPorts(inst.ports_json) }}</code></td>
-                <td data-label="状态"><span class="pill">{{ inst.status }}<template v-if="inst.pid"> ({{ inst.pid }})</template></span></td>
+                <td data-label="状态"><span class="pill">{{ inst.status === 'running' ? '● ' : '○ ' }}{{ inst.status }}<template v-if="inst.pid"> ({{ inst.pid }})</template></span></td>
                 <td data-label="操作" class="row">
                   <button type="button" class="primary" @click="onSelectInstance(inst.id, true)">进入管理</button>
                   <button type="button" @click="onLifecycle(inst.id, 'start')">启动</button>
@@ -517,40 +535,53 @@ onMounted(async () => {
           </table>
         </div>
 
-        <div tabindex="0" role="region" aria-labelledby="event-caption" class="table-wrapper" style="margin-bottom: 1rem">
-          <table>
-            <caption id="event-caption">全局运行事件与哨兵记录</caption>
-            <thead>
-              <tr><th>时间</th><th>实例</th><th>事件类型</th><th>详情</th></tr>
-            </thead>
-            <tbody>
-              <tr v-if="events.length === 0"><td colspan="4" class="muted">暂无事件记录。</td></tr>
-              <tr v-for="ev in events" :key="ev.id">
-                <th>{{ ev.created_at }}</th>
-                <td data-label="实例">{{ ev.instance_id }}</td>
-                <td data-label="类型"><code>{{ ev.event_type }}</code></td>
-                <td data-label="详情">{{ ev.message }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div tabindex="0" role="region" aria-labelledby="audit-caption" class="table-wrapper">
-          <table>
-            <caption id="audit-caption">高危操作审计日志</caption>
-            <thead>
-              <tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>摘要</th><th>结果</th></tr>
-            </thead>
-            <tbody>
-              <tr v-for="a in audits" :key="a.ID">
-                <th>{{ a.CreatedAt }}</th>
-                <td data-label="操作人">{{ a.Actor }}</td>
-                <td data-label="动作">{{ a.Action }}</td>
-                <td data-label="对象">{{ a.Target }}</td>
-                <td data-label="摘要">{{ a.ParamsSummary }}</td>
-                <td data-label="结果">{{ a.Result }}</td>
-              </tr>
-            </tbody>
-          </table>
+        <div class="card">
+          <div class="row" style="justify-content: space-between; margin-bottom: 0.75rem">
+            <div class="row" role="tablist" aria-label="日志视图">
+              <button type="button" role="tab" :aria-selected="overviewLogTab === 'events'" :class="overviewLogTab === 'events' ? 'primary' : ''" @click="overviewLogTab = 'events'">
+                全局运行事件与哨兵（{{ events.length }}）
+              </button>
+              <button type="button" role="tab" :aria-selected="overviewLogTab === 'audit'" :class="overviewLogTab === 'audit' ? 'primary' : ''" @click="overviewLogTab = 'audit'">
+                高危操作审计日志（{{ audits.length }}）
+              </button>
+            </div>
+          </div>
+
+          <div v-if="overviewLogTab === 'events'" tabindex="0" role="region" aria-labelledby="event-caption" class="table-wrapper">
+            <table>
+              <caption id="event-caption" class="visually-hidden">全局运行事件与哨兵记录</caption>
+              <thead>
+                <tr><th>时间</th><th>实例</th><th>事件类型</th><th>详情</th></tr>
+              </thead>
+              <tbody>
+                <tr v-if="events.length === 0"><td colspan="4" class="muted">暂无事件记录。</td></tr>
+                <tr v-for="ev in events" :key="ev.id">
+                  <th>{{ ev.created_at }}</th>
+                  <td data-label="实例">{{ ev.instance_id }}</td>
+                  <td data-label="类型"><code>{{ ev.event_type }}</code></td>
+                  <td data-label="详情">{{ ev.message }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-else tabindex="0" role="region" aria-labelledby="audit-caption" class="table-wrapper">
+            <table>
+              <caption id="audit-caption" class="visually-hidden">高危操作审计日志</caption>
+              <thead>
+                <tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th><th>摘要</th><th>结果</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="a in audits" :key="a.ID">
+                  <th>{{ a.CreatedAt }}</th>
+                  <td data-label="操作人">{{ a.Actor }}</td>
+                  <td data-label="动作">{{ a.Action }}</td>
+                  <td data-label="对象">{{ a.Target }}</td>
+                  <td data-label="摘要">{{ a.ParamsSummary }}</td>
+                  <td data-label="结果">{{ a.Result }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -561,7 +592,7 @@ onMounted(async () => {
         </div>
 
         <template v-else>
-          <div class="card" style="margin-bottom: 0.85rem">
+          <div class="card hero-panel" style="margin-bottom: 1rem">
             <div class="row" style="justify-content: space-between; margin-bottom: 0.5rem">
               <div class="row">
                 <label for="manage-inst-select" class="inline-field">切换实例
@@ -570,7 +601,7 @@ onMounted(async () => {
                   </select>
                 </label>
                 <span class="pill">{{ selectedAdapter?.name || selectedInstance.game }} · {{ selectedInstance.version }}</span>
-                <span class="pill">{{ selectedInstance.status }}<template v-if="selectedInstance.pid"> · PID {{ selectedInstance.pid }}</template></span>
+                <span class="pill">{{ selectedInstance.status === 'running' ? '● ' : '○ ' }}{{ selectedInstance.status }}<template v-if="selectedInstance.pid"> · PID {{ selectedInstance.pid }}</template></span>
                 <span v-if="runtimeInfo?.memory_mb" class="pill">内存 {{ runtimeInfo.memory_mb }} MB</span>
               </div>
               <div class="row">
@@ -588,53 +619,59 @@ onMounted(async () => {
             </div>
           </div>
 
-          <div class="tablist" role="tablist" aria-label="实例功能面板">
-            <button
-              v-for="st in manageSubTabs"
-              :key="st.key"
-              :id="`subtab-${st.key}`"
-              type="button"
-              role="tab"
-              :aria-selected="manageTab === st.key"
-              @click="manageTab = st.key"
-            >{{ st.label }}</button>
-          </div>
+          <div class="workspace-layout">
+            <aside class="workspace-rail">
+              <div class="tablist rail-tabs" role="tablist" aria-label="实例功能面板">
+                <button
+                  v-for="st in manageSubTabs"
+                  :key="st.key"
+                  :id="`subtab-${st.key}`"
+                  type="button"
+                  role="tab"
+                  :aria-selected="manageTab === st.key"
+                  @click="manageTab = st.key"
+                >{{ st.label }}</button>
+              </div>
+            </aside>
 
-          <div v-if="manageTab === 'snapshots'" role="tabpanel" aria-labelledby="subtab-snapshots">
-            <div class="row" style="margin-bottom: 0.75rem">
-              <button type="button" class="primary" @click="onCreateSnapshot">立即创建快照</button>
-            </div>
-            <div tabindex="0" role="region" aria-labelledby="snap-caption" class="table-wrapper">
-              <table>
-                <caption id="snap-caption">存档快照（回滚前会自动生成 prerollback 备份）</caption>
-                <thead>
-                  <tr><th>目录（UTC）</th><th>触发方式</th><th>包含世界</th><th>大小</th><th>操作</th></tr>
-                </thead>
-                <tbody>
-                  <tr v-if="snapshots.length === 0"><td colspan="5" class="muted">当前实例暂无快照。</td></tr>
-                  <tr v-for="sn in snapshots" :key="sn.dir_name">
-                    <th>{{ sn.dir_name }}</th>
-                    <td data-label="触发方式">{{ sn.manifest.trigger_reason }}</td>
-                    <td data-label="包含世界">{{ sn.manifest.worlds?.join(', ') || '-' }}</td>
-                    <td data-label="大小">{{ fmtBytes(sn.size_bytes) }}</td>
-                    <td data-label="操作"><button type="button" class="danger" @click="askRollback(sn.dir_name)">回滚至此</button></td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
+            <div class="workspace-body">
+              <div v-if="manageTab === 'snapshots'" role="tabpanel" aria-labelledby="subtab-snapshots">
+                <div class="row" style="margin-bottom: 0.75rem">
+                  <button type="button" class="primary" @click="onCreateSnapshot">立即创建快照</button>
+                </div>
+                <div tabindex="0" role="region" aria-labelledby="snap-caption" class="table-wrapper">
+                  <table>
+                    <caption id="snap-caption">存档快照（回滚前会自动生成 prerollback 备份）</caption>
+                    <thead>
+                      <tr><th>目录（UTC）</th><th>触发方式</th><th>包含世界</th><th>大小</th><th>操作</th></tr>
+                    </thead>
+                    <tbody>
+                      <tr v-if="snapshots.length === 0"><td colspan="5" class="muted">当前实例暂无快照。</td></tr>
+                      <tr v-for="sn in snapshots" :key="sn.dir_name">
+                        <th>{{ sn.dir_name }}</th>
+                        <td data-label="触发方式">{{ sn.manifest.trigger_reason }}</td>
+                        <td data-label="包含世界">{{ sn.manifest.worlds?.join(', ') || '-' }}</td>
+                        <td data-label="大小">{{ fmtBytes(sn.size_bytes) }}</td>
+                        <td data-label="操作"><button type="button" class="danger" @click="askRollback(sn.dir_name)">回滚至此</button></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
 
-          <div v-else role="tabpanel" :aria-labelledby="`subtab-${manageTab}`">
-            <InstanceOps
-              :instance-id="selectedInstance.id"
-              :tab="manageTab"
-              :features="selectedFeatures"
-              :initial-give-player="giveTargetPlayer"
-              @notify="onNotify"
-              @error="onError"
-              @refresh="loadAll"
-              @give-to-player="onGiveToPlayer"
-            />
+              <div v-else role="tabpanel" :aria-labelledby="`subtab-${manageTab}`">
+                <InstanceOps
+                  :instance-id="selectedInstance.id"
+                  :tab="manageTab"
+                  :features="selectedFeatures"
+                  :initial-give-player="giveTargetPlayer"
+                  @notify="onNotify"
+                  @error="onError"
+                  @refresh="loadAll"
+                  @give-to-player="onGiveToPlayer"
+                />
+              </div>
+            </div>
           </div>
         </template>
       </section>
@@ -703,4 +740,5 @@ onMounted(async () => {
       </dialog>
     </template>
   </main>
+  </div>
 </template>

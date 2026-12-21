@@ -101,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/instances/{id}/items", s.requireAuth(s.handleSearchItems))
 	mux.HandleFunc("GET /api/instances/{id}/items/icon/{filename}", s.requireAuth(s.handleItemIcon))
 	mux.HandleFunc("GET /api/instances/{id}/players", s.requireAuth(s.handleListPlayers))
+	mux.HandleFunc("POST /api/instances/{id}/players/serverkit", s.requireAuth(s.handleSetupServerKit))
 	mux.HandleFunc("POST /api/instances/{id}/players/action", s.requireAuth(s.handlePlayerAction))
 	mux.HandleFunc("GET /api/instances/{id}/players/{playerId}/inventory", s.requireAuth(s.handlePlayerInventory))
 	mux.HandleFunc("GET /api/audit", s.requireAuth(s.handleListAudit))

@@ -59,9 +59,26 @@ interface OnlinePlayer {
   deaths?: number
   zombies?: number
   level?: number
+  platform_id?: string
   ping?: number
   group?: string
   logged_in?: boolean
+}
+
+interface InventoryItemView {
+  item_id: string
+  name?: string
+  count: number
+  quality?: number
+  quality_color?: string
+  slot?: number
+}
+
+interface InventoryPayload {
+  player_id?: string
+  belt?: InventoryItemView[]
+  bag?: InventoryItemView[]
+  equipment?: InventoryItemView[]
 }
 
 interface PlayersResponse {
@@ -74,6 +91,7 @@ interface PlayersResponse {
     harmony_installed: boolean
     serverkit_url?: string
     inventory_available: boolean
+    setup_supported?: boolean
     note: string
   }
   online: OnlinePlayer[]
@@ -113,7 +131,13 @@ const playersData = ref<PlayersResponse | null>(null)
 const playerReason = ref('')
 const pendingAction = ref<{ action: string; player: string } | null>(null)
 const actionDialog = ref<HTMLDialogElement | null>(null)
-const inventoryResult = ref('')
+const inventoryData = ref<InventoryPayload | null>(null)
+const inventoryRaw = ref('')
+const skUrl = ref('')
+const skVersion = ref('')
+const skUser = ref('')
+const skPass = ref('')
+const skBusy = ref(false)
 
 const selectedCmd = computed(() => cmds.value.find((c) => c.id === selectedCmdId.value) || null)
 
@@ -136,6 +160,7 @@ async function loadTab() {
       await Promise.all([searchItems(), loadOnlinePlayersForItems()])
     } else if (props.tab === 'players') {
       playersData.value = await api<PlayersResponse>(`/api/instances/${props.instanceId}/players`)
+      skUrl.value = playersData.value.serverkit?.serverkit_url || skUrl.value || 'http://127.0.0.1:8888'
     }
   } catch (e) {
     emit('error', (e as Error).message)
@@ -156,12 +181,19 @@ watch(() => props.instanceId, () => {
   itemQuality.value = ''
   itemPlayer.value = props.initialGivePlayer || ''
   customItemPlayer.value = false
+  skUrl.value = ''
+  skVersion.value = ''
+  skUser.value = ''
+  skPass.value = ''
+  inventoryData.value = null
+  inventoryRaw.value = ''
 })
 
 watch(() => [props.instanceId, props.tab], () => {
   cmdOutput.value = ''
   manifestJson.value = ''
-  inventoryResult.value = ''
+  inventoryData.value = null
+  inventoryRaw.value = ''
   void loadTab()
 }, { immediate: true })
 
@@ -384,12 +416,46 @@ async function onPlayerActionClose() {
   }
 }
 
-async function viewInventory(playerId: string) {
+async function setupServerKit(installArchive: boolean) {
+  if (!props.instanceId) return
+  skBusy.value = true
   try {
-    const inv = await api<Record<string, unknown>>(
-      `/api/instances/${props.instanceId}/players/${encodeURIComponent(playerId)}/inventory`,
+    const r = await api<{ status: string; serverkit: PlayersResponse['serverkit'] }>(
+      `/api/instances/${props.instanceId}/players/serverkit`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          install: installArchive,
+          version: skVersion.value.trim(),
+          serverkit_url: skUrl.value.trim() || 'http://127.0.0.1:8888',
+          serverkit_user: skUser.value.trim(),
+          serverkit_pass: skPass.value,
+        }),
+      },
     )
-    inventoryResult.value = JSON.stringify(inv, null, 2)
+    if (playersData.value) {
+      playersData.value.serverkit = r.serverkit
+      playersData.value.capabilities.actions.view_inventory = r.serverkit.inventory_available
+    }
+    skUrl.value = r.serverkit.serverkit_url || skUrl.value
+    skPass.value = ''
+    emit('notify', installArchive ? `已安装并配置 ServerKit：${r.serverkit.note}` : `已保存 ServerKit 配置：${r.serverkit.note}`)
+    emit('refresh')
+  } catch (e) {
+    emit('error', (e as Error).message)
+  } finally {
+    skBusy.value = false
+  }
+}
+
+async function viewInventory(player: OnlinePlayer) {
+  const targetId = player.platform_id || player.id
+  try {
+    const inv = await api<InventoryPayload>(
+      `/api/instances/${props.instanceId}/players/${encodeURIComponent(targetId)}/inventory`,
+    )
+    inventoryData.value = inv
+    inventoryRaw.value = JSON.stringify(inv, null, 2)
   } catch (e) {
     emit('error', (e as Error).message)
   }
@@ -606,8 +672,46 @@ async function viewInventory(playerId: string) {
     <div v-if="playersData" class="card" style="margin-bottom: 1rem">
       <h2>玩家管理与能力探测（{{ instanceId }}）</h2>
       <p v-if="playersData.serverkit?.note" class="banner">{{ playersData.serverkit.note }}</p>
+
+      <div v-if="playersData.serverkit?.setup_supported" class="subpanel" style="margin-bottom: 0.85rem">
+        <div class="row" style="justify-content: space-between; margin-bottom: 0.5rem">
+          <strong>ServerKit 玩家背包扩展（内置安装与配置）</strong>
+          <div class="row">
+            <span class="pill">{{ playersData.serverkit.harmony_installed ? '✔ 0_TFP_Harmony 已就绪' : '⏳ 缺 0_TFP_Harmony（服务端自带）' }}</span>
+            <span class="pill">{{ playersData.serverkit.serverkit_installed ? '✔ ServerKit 已安装' : '⏳ 未安装 ServerKit' }}</span>
+            <span class="pill">{{ playersData.serverkit.inventory_available ? '✔ 背包接口可用' : '○ 待就绪' }}</span>
+          </div>
+        </div>
+        <form class="row" @submit.prevent="setupServerKit(false)">
+          <label for="sk-url" class="inline-field">ServerKit 地址
+            <input id="sk-url" v-model="skUrl" placeholder="http://127.0.0.1:8888" style="min-width: 220px" />
+          </label>
+          <button type="button" class="primary" :disabled="skBusy" @click="setupServerKit(true)">
+            {{ skBusy ? '正在安装配置…' : '一键安装 ServerKit 并保存' }}
+          </button>
+          <button type="submit" :disabled="skBusy">仅保存 serverkit_url</button>
+        </form>
+        <details style="margin-top: 0.5rem">
+          <summary class="muted" style="cursor: pointer">高级选项：指定 ServerKit 版本 / 凭据（留空自动读取 appsettings.json）</summary>
+          <div class="field-grid" style="margin-top: 0.5rem">
+            <div class="field">
+              <label for="sk-ver">Release Tag（留空自动取最新稳定版）</label>
+              <input id="sk-ver" v-model="skVersion" placeholder="如 v10.53 或 Pro3.2" />
+            </div>
+            <div class="field">
+              <label for="sk-user">ServerKit 用户名（默认读配置 / admin）</label>
+              <input id="sk-user" v-model="skUser" autocomplete="off" placeholder="admin" />
+            </div>
+            <div class="field">
+              <label for="sk-pass">ServerKit 密码（默认读配置 / 123456）</label>
+              <input id="sk-pass" v-model="skPass" type="password" autocomplete="new-password" placeholder="••••••" />
+            </div>
+          </div>
+        </details>
+      </div>
+
       <p v-if="playersData.online_error" class="muted">在线列表暂不可用（{{ playersData.online_error }}）；离线直写策略：<code>{{ playersData.offline_write_policy }}</code>。</p>
-      <div class="field" style="max-width: 360px">
+      <div class="field" style="max-width: 360px; margin-bottom: 0">
         <label for="player-reason">操作原因（踢出/封禁可选）</label>
         <input id="player-reason" v-model="playerReason" placeholder="例如：违规或维护" />
       </div>
@@ -632,7 +736,7 @@ async function viewInventory(playerId: string) {
             <td data-label="延迟">{{ p.ping ?? '-' }} ms</td>
             <td data-label="操作" class="row">
               <button v-if="features?.item_catalog !== false && playersData.capabilities.actions.give_item" type="button" class="primary" @click="emit('giveToPlayer', p.id)">刷取物品</button>
-              <button v-if="playersData.serverkit?.inventory_available" type="button" @click="viewInventory(p.id)">背包</button>
+              <button v-if="playersData.serverkit?.inventory_available" type="button" @click="viewInventory(p)">背包</button>
               <button v-if="playersData.capabilities.actions.kick" type="button" class="danger" @click="askPlayerAction('kick', p.id)">踢出</button>
               <button v-if="playersData.capabilities.actions.mute" type="button" @click="askPlayerAction('mute', p.id)">禁言</button>
               <button v-if="playersData.capabilities.actions.ban" type="button" class="danger" @click="askPlayerAction('ban', p.id)">封禁</button>
@@ -642,7 +746,36 @@ async function viewInventory(playerId: string) {
         </tbody>
       </table>
     </div>
-    <pre v-if="inventoryResult" class="console-out" style="margin-top: 1rem">{{ inventoryResult }}</pre>
+
+    <div v-if="inventoryData" class="card" style="margin-top: 1rem">
+      <div class="row" style="justify-content: space-between; margin-bottom: 0.75rem">
+        <h3 style="margin: 0">玩家背包详情（{{ inventoryData.player_id || '-' }}）</h3>
+        <button type="button" @click="inventoryData = null; inventoryRaw = ''">关闭</button>
+      </div>
+      <div class="inv-grid">
+        <div v-for="zone in [
+          { key: 'belt', title: '腰带 (Belt)', items: inventoryData.belt || [] },
+          { key: 'bag', title: '背包 (Bag)', items: inventoryData.bag || [] },
+          { key: 'equipment', title: '装备 (Equipment)', items: inventoryData.equipment || [] },
+        ]" :key="zone.key" class="subpanel">
+          <h4 style="margin: 0 0 0.5rem">{{ zone.title }}（{{ zone.items.length }}）</h4>
+          <p v-if="zone.items.length === 0" class="muted" style="margin: 0">空</p>
+          <ul v-else class="inv-list">
+            <li v-for="(it, idx) in zone.items" :key="`${zone.key}-${idx}-${it.item_id}`">
+              <span><strong>{{ it.name || it.item_id }}</strong> <code class="muted">{{ it.item_id }}</code></span>
+              <span class="row">
+                <span v-if="it.quality" class="pill">Q{{ it.quality }}</span>
+                <span class="pill">× {{ it.count }}</span>
+              </span>
+            </li>
+          </ul>
+        </div>
+      </div>
+      <details v-if="inventoryRaw" style="margin-top: 0.75rem">
+        <summary class="muted" style="cursor: pointer">查看原始 JSON</summary>
+        <pre class="console-out">{{ inventoryRaw }}</pre>
+      </details>
+    </div>
 
     <dialog ref="actionDialog" aria-labelledby="pa-title" @close="onPlayerActionClose">
       <h1 id="pa-title">确认玩家操作？</h1>

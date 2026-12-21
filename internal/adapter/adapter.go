@@ -26,6 +26,7 @@ type Spec struct {
 
 // FeatureSpec declares UI-visible operational capabilities for a game adapter.
 type FeatureSpec struct {
+	Theme           string `yaml:"theme,omitempty" json:"theme,omitempty"`
 	Snapshots       bool   `yaml:"snapshots" json:"snapshots"`
 	Commands        bool   `yaml:"commands" json:"commands"`
 	Mods            bool   `yaml:"mods" json:"mods"`
@@ -197,7 +198,22 @@ type InventoryStatus struct {
 	HarmonyInstalled   bool   `json:"harmony_installed"`
 	ServerKitURL       string `json:"serverkit_url,omitempty"`
 	InventoryAvailable bool   `json:"inventory_available"`
+	SetupSupported     bool   `json:"setup_supported,omitempty"`
 	Note               string `json:"note"`
+}
+
+// InventorySetupRequest installs or configures optional inventory plugin support (e.g., 7dtd ServerKit).
+type InventorySetupRequest struct {
+	Install       bool   `json:"install"`
+	Version       string `json:"version,omitempty"`
+	ServerKitURL  string `json:"serverkit_url"`
+	ServerKitUser string `json:"serverkit_user,omitempty"`
+	ServerKitPass string `json:"serverkit_pass,omitempty"`
+}
+
+// InventorySetupProvider is optionally implemented by adapters with built-in inventory plugin setup.
+type InventorySetupProvider interface {
+	SetupInventoryPlugin(ctx context.Context, inst *config.Instance, instDir string, req InventorySetupRequest) (InventoryStatus, error)
 }
 
 // CommandResolver locates the dedicated server executable and startup arguments.

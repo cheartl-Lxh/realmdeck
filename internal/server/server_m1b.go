@@ -406,6 +406,9 @@ func (s *Server) handleListPlayers(w http.ResponseWriter, r *http.Request, _ aut
 	if invp, ok := ad.(adapter.InventoryProvider); ok {
 		det = invp.InventoryStatus(inst, instDir)
 	}
+	if _, ok := ad.(adapter.InventorySetupProvider); ok {
+		det.SetupSupported = true
+	}
 	online := []adapter.OnlinePlayer{}
 	onlineErr := ""
 	if pc, ok := ad.(adapter.PlayerController); ok {
@@ -512,6 +515,46 @@ func (s *Server) handlePlayerAction(w http.ResponseWriter, r *http.Request, sess
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"command": rendered, "output": out})
+}
+
+func (s *Server) handleSetupServerKit(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+	id := r.PathValue("id")
+	inst, ad, yamlPath, instDir, ok := s.loadInstanceAndAdapter(w, id)
+	if !ok {
+		return
+	}
+	sp, ok := ad.(adapter.InventorySetupProvider)
+	if !ok {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "inventory plugin setup not supported by this adapter"})
+		return
+	}
+	var req adapter.InventorySetupRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	next := *inst
+	status, err := sp.SetupInventoryPlugin(r.Context(), &next, instDir, req)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if _, err := config.SaveInstance(yamlPath, &next); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.Store.SyncInstanceIndex(&next); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	_ = s.Store.AppendAudit(db.AuditEntry{
+		Actor: sess.Username, Role: sess.Role, Action: "setup_serverkit",
+		Target: id, ParamsSummary: fmt.Sprintf("install=%t url=%s", req.Install, next.ServerKitURL), Result: "ok",
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":    "ok",
+		"serverkit": status,
+	})
 }
 
 func (s *Server) handlePlayerInventory(w http.ResponseWriter, r *http.Request, sess auth.Session) {

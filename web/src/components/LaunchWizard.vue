@@ -47,6 +47,7 @@ export interface PortSpecInfo {
 }
 
 export interface FeatureSpec {
+  theme?: string
   snapshots?: boolean
   commands?: boolean
   mods?: boolean

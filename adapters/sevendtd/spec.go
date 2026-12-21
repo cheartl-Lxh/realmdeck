@@ -8,10 +8,11 @@ import (
 )
 
 type Adapter struct {
-	TelnetPasswordFn    func(inst *config.Instance, instDir string) string
-	SteamCMDDownloadURL string
-	AppInfoAPIURL       string
-	HTTPClient          *http.Client
+	TelnetPasswordFn      func(inst *config.Instance, instDir string) string
+	SteamCMDDownloadURL   string
+	AppInfoAPIURL         string
+	ServerKitReleasesURL  string
+	HTTPClient            *http.Client
 }
 
 func NewAdapter() *Adapter { return &Adapter{} }
@@ -83,6 +84,7 @@ func (a *Adapter) Spec() adapter.Spec {
 		},
 		Runtimes: []string{"steamcmd"},
 		Features: adapter.FeatureSpec{
+			Theme:           "7dtd",
 			Snapshots:       true,
 			Commands:        true,
 			Mods:            true,

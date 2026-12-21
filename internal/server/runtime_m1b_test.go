@@ -400,4 +400,8 @@ func TestM1bCommandsModsItemsAndPlayersAPIs(t *testing.T) {
 	if invRes.Code != http.StatusOK || !strings.Contains(invRes.Body.String(), "modBlade") {
 		t.Fatalf("inventory failed: %d %s", invRes.Code, invRes.Body.String())
 	}
+	skSetupRes := do(http.MethodPost, "/api/instances/m1b-1/players/serverkit", bytes.NewBufferString(`{"install":false,"serverkit_url":"`+skSrv.URL+`"}`), "application/json")
+	if skSetupRes.Code != http.StatusOK || !strings.Contains(skSetupRes.Body.String(), `"inventory_available":true`) {
+		t.Fatalf("serverkit setup endpoint failed: %d %s", skSetupRes.Code, skSetupRes.Body.String())
+	}
 }

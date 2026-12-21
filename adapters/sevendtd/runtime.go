@@ -292,12 +292,24 @@ func (a *Adapter) InventoryStatus(inst *config.Instance, instDir string) adapter
 		HarmonyInstalled:   det.HarmonyInstalled,
 		ServerKitURL:       det.ServerKitURL,
 		InventoryAvailable: det.InventoryAvailable,
+		SetupSupported:     true,
 		Note:               det.Note,
 	}
 }
 
-func (a *Adapter) FetchInventory(ctx context.Context, inst *config.Instance, _, playerID string) (any, error) {
-	return players.FetchInventory(ctx, inst.ServerKitURL, playerID)
+func (a *Adapter) FetchInventory(ctx context.Context, inst *config.Instance, instDir, playerID string) (any, error) {
+	user := strings.TrimSpace(inst.ServerKitUser)
+	pass := inst.ServerKitPass
+	if user == "" || pass == "" {
+		_, cfgUser, cfgPass := players.ReadServerKitAppSettings(instDir, inst.ResolvedServerDir(instDir))
+		if user == "" {
+			user = cfgUser
+		}
+		if pass == "" {
+			pass = cfgPass
+		}
+	}
+	return players.FetchInventoryWithAuth(ctx, inst.ServerKitURL, user, pass, playerID)
 }
 
 func findLogPath(instDir, srvDir string) string {

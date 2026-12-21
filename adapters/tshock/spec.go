@@ -85,6 +85,7 @@ func (a *Adapter) Spec() adapter.Spec {
 		},
 		Runtimes: []string{"dotnet"},
 		Features: adapter.FeatureSpec{
+			Theme:       "tshock",
 			Snapshots:   true,
 			Commands:    true,
 			Mods:        true,

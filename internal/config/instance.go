@@ -34,6 +34,8 @@ type Instance struct {
 	Backup        BackupCfg   `yaml:"backup"`
 	Guard         GuardCfg    `yaml:"guard"`
 	ServerKitURL  string      `yaml:"serverkit_url,omitempty" json:"serverkit_url,omitempty"`
+	ServerKitUser string      `yaml:"serverkit_user,omitempty" json:"-"`
+	ServerKitPass string      `yaml:"serverkit_pass,omitempty" json:"-"`
 	Mods          []ModEntry  `yaml:"mods"`
 }
 
