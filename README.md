@@ -65,9 +65,9 @@ printf '%s\n' 'YourStrongPass123' | ./bin/realmdeck-linux-amd64 --data-dir ./dat
 
 浏览器打开 `http://127.0.0.1:18080` 登录后按引导开服：
 1. 首次登录无实例时自动进入 **「我要开服」引导向导**（也可随时点击顶部 `+ 我要开服`）；
-2. **第 1 步 选择游戏**：七日杀（`7dtd`）或泰拉瑞亚（`tshock`）；
-3. **第 2 步 选择版本、安装路径与获取方式**：支持**自定义服务端盘符/路径**，可选自动下载（7dtd SteamCMD / TShock GitHub Release）、**直接关联本机已有目录（零拷贝免重下）**或复制导入；
-4. **第 3–5 步**：服务端就绪后解锁当前游戏的**世界/存档路径设置与服务器设置**（回写 `serverconfig.xml` 或 `tshock/config.json`）与**模组/插件上传**，最后**一键开服**。
+2. **第 1 步 选择游戏**：七日杀（`7dtd`）、泰拉瑞亚 · 模组服（`tmodloader`）或我的世界 · 模组整合包服（`minecraft`）；
+3. **第 2 步 选择版本、安装路径与获取方式**：支持**自定义服务端盘符/路径与目录选择器**，可选自动下载（7dtd SteamCMD / tModLoader GitHub Release / Fabric 官方 Meta API + 自动探测/引导 JDK 17/21）、**直接关联本机已有目录（零拷贝免重下）**或复制导入；
+4. **第 3–5 步**：服务端就绪后解锁当前游戏的**世界/存档路径设置与服务器设置**（回写 `serverconfig.xml`、`serverconfig.txt` 或 `server.properties` + `eula.txt`）与**模组/创意工坊/整合包导入**（支持 `.mrpack` 自动联网下载远程模组并剔除纯客户端模组），最后**一键开服**（Windows 子进程统一无黑框运行并内置实时控制台日志）。
 
 ## 路线图与当前状态
 
@@ -75,9 +75,10 @@ printf '%s\n' 'YourStrongPass123' | ./bin/realmdeck-linux-amd64 --data-dir ./dat
 | :--- | :--- | :--- |
 | **M1a** | 核心骨架、单管理员登录与审计、七日杀 `.7rg` 校验修复/日志哨兵/短连接 Telnet、多实例端口、6h 快照回滚、守护重启、内嵌 UI | ✅ 已完成 |
 | **M1b** (`0.4.0-m1b`) | 指令模板、模组安全校验与启服前同步、XPath 物品目录、玩家管理与可选 ServerKit | ⏳ 开发与真实 7dtd 3.4 联调已完成；待 [3 天长跑准出清单](docs/04-testing/m1b-soak-checklist.md) 外部收口 |
-| **M2** (`0.5.0-m2`) | 核心层与适配器解耦、泰拉瑞亚 TShock 适配器、**「我要开服」分步引导向导与自动下载器** | ⏳ 代码、单测与 Mock 联调全绿（见 [M2 验收报告](docs/04-testing/m2-tshock-acceptance-report.md)）；待真实 TShock 5.x/6.x 实机冒烟 |
+| **M2** (`0.5.0-m2`) | 核心层与适配器解耦、**「我要开服」分步引导向导与自动下载器**、TShock 适配器（源码保留但已取消注册） | ✅ 骨架与向导已完成（泰拉瑞亚主适配器已切换为 `tmodloader`） |
+| **M2.5** | `tmodloader` 适配器 + Steam 创意工坊（单个/合集/排行/自动重试/速度）、目录选择器、删除实例、多盘符空间、全游戏无黑框运行与控制台日志面板、结构化错误提示 | ✅ 已完成并完成实机验收 |
+| **M3** | Minecraft 模组整合包服（Fabric Meta API、JDK 17/21 自动探测/引导、`.zip`/`.mrpack` 转换与 `modrinth.index.json` 远程模组自动下载、SHA-512/SHA-1 校验、崩溃诊断） | ✅ 核心能力已落地并完成实机验收（Paper/Vanilla 引擎与 Modrinth 检索待按需扩展） |
 | **M1.5** | 移除物品、离线玩家背包查看/修改、静音/警告、游戏内权限只读展示 | ⬜ 未开始 |
-| **M3** | Minecraft（Java 版、基岩版）适配器 | ⬜ 未开始 |
 | **M4** | 完整安装包、服务注册自动化、自动更新与可选 Docker 控制面 | ⬜ 未开始 |
 
 ## 文档导航（按项目管理阶段分类）
@@ -92,7 +93,7 @@ printf '%s\n' 'YourStrongPass123' | ./bin/realmdeck-linux-amd64 --data-dir ./dat
 
 ## 状态
 
-- 当前版本基线：**`0.5.0-m2`**（16 个 Go 测试包全绿，Windows / Linux 单二进制交叉构建通过），详报见 [status-report.md](docs/00-pm/status-report.md) 与 [m2-tshock-acceptance-report.md](docs/04-testing/m2-tshock-acceptance-report.md)。
+- 当前版本基线：**`0.5.0-m2`（含 M2.5 / M3 核心）**（20 个 Go 测试包全绿，Windows / Linux 单二进制交叉构建通过），详报见 [status-report.md](docs/00-pm/status-report.md) 与 [change-log.md](docs/00-pm/change-log.md)。
 
 ## License
 

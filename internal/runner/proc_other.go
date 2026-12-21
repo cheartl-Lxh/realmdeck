@@ -4,4 +4,5 @@ package runner
 
 import "os/exec"
 
-func hideConsoleWindow(_ *exec.Cmd) {}
+// HideConsoleWindow is a no-op on non-Windows platforms.
+func HideConsoleWindow(_ *exec.Cmd) {}

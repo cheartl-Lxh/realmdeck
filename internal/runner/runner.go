@@ -80,7 +80,7 @@ func (m *Manager) Start(ctx context.Context, bin string, args []string, workDir 
 
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = workDir
-	hideConsoleWindow(cmd)
+	HideConsoleWindow(cmd)
 
 	var stdinPipe io.WriteCloser
 	var err error

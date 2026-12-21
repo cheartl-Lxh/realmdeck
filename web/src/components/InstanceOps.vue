@@ -362,6 +362,8 @@ interface ModpackConvertReport {
   removed_client_only: { file: string; mod_id?: string; name?: string; reason: string }[]
   unknown_count: number
   overrides_copied: number
+  remote_downloaded?: number
+  remote_failed?: number
   warnings?: string[]
 }
 
@@ -383,17 +385,18 @@ async function uploadMcModpack() {
     const fd = new FormData()
     fd.append('mode', mcPackMode.value)
     fd.append('file', mcPackFile.value)
-    const res = await fetch(`/api/instances/${props.instanceId}/minecraft/modpack`, {
+    const data = await api<ModpackConvertReport>(`/api/instances/${props.instanceId}/minecraft/modpack`, {
       method: 'POST',
       body: fd,
     })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
-    mcPackReport.value = data as ModpackConvertReport
-    emit('notify', `整合包处理完成：保留 ${mcPackReport.value.kept_mods} 个服务端模组，隔离 ${mcPackReport.value.removed_client_only.length} 个客户端模组。`)
+    mcPackReport.value = data
+    const remoteNote = (data.remote_downloaded || data.remote_failed)
+      ? `，远程下载 ${data.remote_downloaded || 0} 个${data.remote_failed ? `（失败 ${data.remote_failed}）` : ''}`
+      : ''
+    emit('notify', `整合包处理完成：保留 ${data.kept_mods} 个服务端模组，隔离 ${data.removed_client_only.length} 个客户端模组${remoteNote}。`)
     emit('refresh')
   } catch (e) {
-    emit('error', (e as Error).message)
+    emit('error', `整合包导入失败：${(e as Error).message}`)
   } finally {
     mcPackBusy.value = false
   }
@@ -989,7 +992,7 @@ async function viewInventory(player: OnlinePlayer) {
     <div v-if="features?.theme === 'minecraft'" class="card" style="margin-bottom: 1.25rem">
       <h2>整合包开服 / 客户端整合包一键转服务端</h2>
       <p class="section-desc">
-        可直接上传<strong>服务端整合包</strong>（<code>.zip</code>），或上传<strong>客户端整合包</strong>（<code>.zip</code> / <code>.mrpack</code>），系统会自动解析 <code>fabric.mod.json</code> / <code>mods.toml</code> / <code>neoforge.mods.toml</code> 与内置规则表，将仅客户端模组（光影、优化、HUD 等）安全移至 <code>mods_client_removed/</code>。
+        可直接上传<strong>服务端整合包</strong>（<code>.zip</code>），或上传<strong>客户端整合包</strong>（<code>.zip</code> / <code>.mrpack</code>），支持自动解析 <code>modrinth.index.json</code> 并联网下载远程模组（校验 SHA-512/SHA-1、跳过 <code>env.server=unsupported</code>），同时按 <code>fabric.mod.json</code> / <code>mods.toml</code> / <code>neoforge.mods.toml</code> 与内置规则表将仅客户端模组安全移至 <code>mods_client_removed/</code>。
       </p>
       <div class="seg-control" role="tablist" aria-label="整合包模式" style="margin-bottom: 0.85rem">
         <button type="button" role="tab" :aria-selected="mcPackMode === 'client'" @click="mcPackMode = 'client'">客户端转服务端（自动过滤）</button>
@@ -1004,7 +1007,7 @@ async function viewInventory(player: OnlinePlayer) {
       <div v-if="mcPackReport" class="section-split">
         <div class="banner ok">
           <strong>处理完成</strong>（{{ mcPackReport.format.toUpperCase() }}<template v-if="mcPackReport.loader_detected"> · {{ mcPackReport.loader_detected }}</template><template v-if="mcPackReport.mc_version_detected"> · MC {{ mcPackReport.mc_version_detected }}</template>）：
-          总模组 <strong>{{ mcPackReport.total_mods }}</strong>，保留 <strong>{{ mcPackReport.kept_mods }}</strong>，已隔离仅客户端模组 <strong>{{ mcPackReport.removed_client_only.length }}</strong>，复制配置/资源文件 {{ mcPackReport.overrides_copied }} 个。
+          总模组 <strong>{{ mcPackReport.total_mods }}</strong>，保留 <strong>{{ mcPackReport.kept_mods }}</strong>，已隔离仅客户端模组 <strong>{{ mcPackReport.removed_client_only.length }}</strong>，复制配置/资源文件 {{ mcPackReport.overrides_copied }} 个<template v-if="mcPackReport.remote_downloaded || mcPackReport.remote_failed">，远程下载 <strong>{{ mcPackReport.remote_downloaded || 0 }}</strong><template v-if="mcPackReport.remote_failed">（失败 <strong>{{ mcPackReport.remote_failed }}</strong>）</template></template>。
         </div>
         <p v-for="w in mcPackReport.warnings || []" :key="w" class="banner">{{ w }}</p>
         <div v-if="mcPackReport.removed_client_only.length" class="table-wrapper" style="max-block-size: 260px">

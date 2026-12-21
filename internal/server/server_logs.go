@@ -18,9 +18,10 @@ func findInstanceLogFile(instDir, serverDir string) string {
 		filepath.Join(instDir, "logs", "console.log"),
 		filepath.Join(serverDir, "logs", "latest.log"),
 		filepath.Join(serverDir, "tModLoader-Logs", "server.log"),
+		filepath.Join(serverDir, "output_log_dedi.txt"),
 	}
 	for _, p := range candidates {
-		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Size() > 0 {
 			return p
 		}
 	}

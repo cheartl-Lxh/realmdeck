@@ -4,6 +4,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha512"
+	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -167,5 +170,95 @@ func TestClientModpackToServerConversion(t *testing.T) {
 	hints := AnalyzeCrashLines([]string{"java.lang.NoClassDefFoundError: net/minecraft/client/Minecraft"})
 	if len(hints) == 0 {
 		t.Fatalf("expected crash hint for client mod on server")
+	}
+}
+
+func TestMrpackRemoteDownloadAndValidation(t *testing.T) {
+	serverJar := makeTestJar(t, map[string]string{
+		"fabric.mod.json": `{"id":"fabric-api","name":"Fabric API","version":"0.100.0","environment":"*"}`,
+	})
+	badJar := makeTestJar(t, map[string]string{
+		"fabric.mod.json": `{"id":"badmod","name":"Bad Hash Mod","version":"1.0.0","environment":"*"}`,
+	})
+	sum := sha512.Sum512(serverJar)
+	goodHash := hex.EncodeToString(sum[:])
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/fabric-api.jar":
+			_, _ = w.Write(serverJar)
+		case "/bad.jar":
+			_, _ = w.Write(badJar)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	idx := mrpackIndex{
+		Name:         "Test MRPack",
+		Dependencies: map[string]string{"minecraft": "1.21.1", "fabric-loader": "0.16.0"},
+		Files: []mrpackFile{
+			{
+				Path:      "mods/fabric-api.jar",
+				Hashes:    map[string]string{"sha512": goodHash},
+				Downloads: []string{ts.URL + "/fabric-api.jar"},
+				Env:       mrpackEnv{Client: "required", Server: "required"},
+			},
+			{
+				Path:      "mods/client-shader.jar",
+				Downloads: []string{ts.URL + "/should-not-download.jar"},
+				Env:       mrpackEnv{Client: "required", Server: "unsupported"},
+			},
+			{
+				Path:      "../evil.jar",
+				Downloads: []string{ts.URL + "/fabric-api.jar"},
+				Env:       mrpackEnv{Client: "required", Server: "required"},
+			},
+			{
+				Path:      "mods/bad-hash.jar",
+				Hashes:    map[string]string{"sha512": strings.Repeat("0", 128)},
+				Downloads: []string{ts.URL + "/bad.jar"},
+				Env:       mrpackEnv{Client: "required", Server: "required"},
+			},
+		},
+	}
+	idxRaw, err := json.Marshal(idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	packPath := filepath.Join(t.TempDir(), "test.mrpack")
+	f, err := os.Create(packPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, _ := zw.Create("modrinth.index.json")
+	_, _ = w.Write(idxRaw)
+	w2, _ := zw.Create("overrides/config/example.cfg")
+	_, _ = w2.Write([]byte("ok=true\n"))
+	_ = zw.Close()
+	_ = f.Close()
+
+	srvDir := t.TempDir()
+	rep, err := ImportModpackZipWithContext(context.Background(), packPath, srvDir, "client", ts.Client())
+	if err != nil {
+		t.Fatalf("mrpack import failed: %v", err)
+	}
+	if rep.Format != "mrpack" || rep.MCVersionDetected != "1.21.1" || rep.LoaderDetected != "fabric" {
+		t.Fatalf("unexpected mrpack metadata: %+v", rep)
+	}
+	if rep.RemoteDownloaded != 1 || rep.RemoteFailed != 2 || len(rep.RemovedClientOnly) != 1 {
+		t.Fatalf("unexpected remote stats: %+v", rep)
+	}
+	if _, err := os.Stat(filepath.Join(srvDir, "mods", "fabric-api.jar")); err != nil {
+		t.Fatalf("expected fabric-api.jar downloaded: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(srvDir, "mods", "bad-hash.jar")); !os.IsNotExist(err) {
+		t.Fatalf("bad-hash.jar must not be written")
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(srvDir), "evil.jar")); !os.IsNotExist(err) {
+		t.Fatalf("path traversal file must not be written")
 	}
 }

@@ -1,5 +1,7 @@
 # M3 规划：Minecraft（我的世界）适配器设计方案
 
+> **当前落地状态（2026-12-21）**：核心 MVP 已上线并注册为 `minecraft`（Fabric 官方 Meta API、JDK 17/21 探测与 Temurin 便携 JRE 引导、`server.properties` 保留注释读写、EULA 显式确认、`stdin` 控制台与 `logs/latest.log` 监听、崩溃诊断、服务端 `.zip` 导入与客户端 `.zip`/`.mrpack` 转换剔除纯客户端模组、以及 `.mrpack` `modrinth.index.json` 远程模组自动下载与 SHA-512/SHA-1 校验）。以下 **Paper / Vanilla 引擎切换** 与 **Modrinth v2 检索/排行 UI** 作为后续可选增强保留。
+
 ## 1. 目标与定位
 在 RealmDeck 现有 `internal/adapter` 合约之上新增 **Minecraft Java 版服务端适配器**（`adapters/minecraft`），复用向导安装、目录选择、跨盘符存储、备份快照、stdin 控制台与日志监听基础设施。
 

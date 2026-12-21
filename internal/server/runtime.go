@@ -211,10 +211,8 @@ func (s *Server) startInstance(ctx context.Context, id string, fromCrash bool) (
 	}
 
 	useStdin := ad != nil && ad.Spec().Console.Method == "stdin"
-	logPath := ""
-	if useStdin {
-		logPath = filepath.Join(instDir, "logs", "console.log")
-	}
+	// Capture stdout/stderr into console.log for every game so all servers run headless with live logs.
+	logPath := filepath.Join(instDir, "logs", "console.log")
 	mgr := runner.New(s.DataDir, s.minFree(), stopTimeout, runner.Hooks{
 		EnableStdin: useStdin,
 		LogPath:     logPath,

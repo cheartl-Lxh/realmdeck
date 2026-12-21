@@ -2,17 +2,27 @@ package minecraft
 
 import (
 	"archive/zip"
+	"context"
+	"crypto/sha1"
+	"crypto/sha512"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/cheartl-Lxh/realmdeck/internal/installer"
 )
+
+const maxRemoteModBytes = 256 << 20 // 256 MiB per remote mod file
 
 // ModClassification summarizes side compatibility of a single Minecraft .jar mod.
 type ModClassification struct {
@@ -37,7 +47,28 @@ type ModpackConvertReport struct {
 	KeptList          []ModClassification `json:"kept_list,omitempty"`
 	UnknownCount      int                 `json:"unknown_count"`
 	OverridesCopied   int                 `json:"overrides_copied"`
+	RemoteDownloaded  int                 `json:"remote_downloaded,omitempty"`
+	RemoteFailed      int                 `json:"remote_failed,omitempty"`
 	Warnings          []string            `json:"warnings,omitempty"`
+}
+
+type mrpackIndex struct {
+	Name         string            `json:"name"`
+	Dependencies map[string]string `json:"dependencies"`
+	Files        []mrpackFile      `json:"files"`
+}
+
+type mrpackEnv struct {
+	Client string `json:"client"`
+	Server string `json:"server"`
+}
+
+type mrpackFile struct {
+	Path      string            `json:"path"`
+	Hashes    map[string]string `json:"hashes"`
+	Env       mrpackEnv         `json:"env"`
+	Downloads []string          `json:"downloads"`
+	FileSize  int64             `json:"fileSize"`
 }
 
 // Unambiguously client-only rendering/audio/HUD/menu mod IDs (lowercased, normalized).
@@ -303,6 +334,15 @@ func ClassifyModJar(jarPath string) ModClassification {
 // ImportModpackZip extracts either a server modpack zip or converts a client modpack (.zip / .mrpack)
 // into serverDir, moving detected client-only mods into <serverDir>/mods_client_removed/.
 func ImportModpackZip(zipPath, serverDir, mode string) (ModpackConvertReport, error) {
+	return ImportModpackZipWithContext(context.Background(), zipPath, serverDir, mode, nil)
+}
+
+// ImportModpackZipWithContext is like ImportModpackZip and additionally downloads remote files declared
+// in Modrinth modrinth.index.json (skipping env.server=unsupported and verifying SHA-512/SHA-1 hashes).
+func ImportModpackZipWithContext(ctx context.Context, zipPath, serverDir, mode string, client *http.Client) (ModpackConvertReport, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if mode != "client" {
 		mode = "server"
 	}
@@ -327,13 +367,12 @@ func ImportModpackZip(zipPath, serverDir, mode string) (ModpackConvertReport, er
 	}
 
 	// Parse Modrinth .mrpack metadata if present.
+	var parsedIndex *mrpackIndex
 	if raw, err := os.ReadFile(filepath.Join(stageDir, "modrinth.index.json")); err == nil {
 		report.Format = "mrpack"
-		var idx struct {
-			Name         string            `json:"name"`
-			Dependencies map[string]string `json:"dependencies"`
-		}
+		var idx mrpackIndex
 		if json.Unmarshal(raw, &idx) == nil {
+			parsedIndex = &idx
 			if v := idx.Dependencies["minecraft"]; v != "" {
 				report.MCVersionDetected = v
 			}
@@ -343,8 +382,9 @@ func ImportModpackZip(zipPath, serverDir, mode string) (ModpackConvertReport, er
 					break
 				}
 			}
+		} else {
+			report.Warnings = append(report.Warnings, "modrinth.index.json 解析失败，仅提取了 overrides/server-overrides。")
 		}
-		report.Warnings = append(report.Warnings, "检测到 .mrpack 清单：已提取 overrides/server-overrides；若清单内含仅远程下载的模组，请在服务端补齐或改用整合包服务端压缩包。")
 	}
 
 	// Locate effective content root (strip single wrapping folder or .minecraft / overrides).
@@ -366,6 +406,11 @@ func ImportModpackZip(zipPath, serverDir, mode string) (ModpackConvertReport, er
 		if n, cErr := copyModpackTree(srvOv, serverDir, false); cErr == nil {
 			report.OverridesCopied += n
 		}
+	}
+
+	// Download remote mods/files declared in Modrinth modrinth.index.json before classifying mods/.
+	if parsedIndex != nil && len(parsedIndex.Files) > 0 {
+		downloadMrpackFiles(ctx, client, serverDir, parsedIndex.Files, &report)
 	}
 
 	// In client mode, scan mods/*.jar and isolate client-only mods safely into mods_client_removed/.
@@ -495,6 +540,178 @@ func copyFile(src, dst string) error {
 		err = cErr
 	}
 	return err
+}
+
+func resolveSafeModpackPath(serverDir, relRaw string) (string, error) {
+	relSlash := strings.ReplaceAll(strings.TrimSpace(relRaw), "\\", "/")
+	if relSlash == "" || strings.HasPrefix(relSlash, "/") || filepath.VolumeName(relRaw) != "" {
+		return "", fmt.Errorf("非法路径 %q", relRaw)
+	}
+	for _, seg := range strings.Split(relSlash, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("禁止路径穿越 %q", relRaw)
+		}
+	}
+	base := filepath.Clean(serverDir)
+	dest := filepath.Clean(filepath.Join(base, filepath.FromSlash(relSlash)))
+	prefix := base + string(filepath.Separator)
+	if !strings.HasPrefix(strings.ToLower(dest), strings.ToLower(prefix)) {
+		return "", fmt.Errorf("目标路径越出服务端目录 %q", relRaw)
+	}
+	return dest, nil
+}
+
+func verifyFileHashes(path, wantSHA512, wantSHA1 string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	h512 := sha512.New()
+	h1 := sha1.New()
+	if _, err := io.Copy(io.MultiWriter(h512, h1), f); err != nil {
+		return err
+	}
+	if wantSHA512 != "" && !strings.EqualFold(hex.EncodeToString(h512.Sum(nil)), wantSHA512) {
+		return fmt.Errorf("SHA-512 校验不匹配")
+	}
+	if wantSHA512 == "" && wantSHA1 != "" && !strings.EqualFold(hex.EncodeToString(h1.Sum(nil)), wantSHA1) {
+		return fmt.Errorf("SHA-1 校验不匹配")
+	}
+	return nil
+}
+
+func downloadMrpackFile(ctx context.Context, client *http.Client, f mrpackFile, dest string) error {
+	want512 := strings.TrimSpace(f.Hashes["sha512"])
+	want1 := strings.TrimSpace(f.Hashes["sha1"])
+	if _, err := os.Stat(dest); err == nil && (want512 != "" || want1 != "") {
+		if verifyFileHashes(dest, want512, want1) == nil {
+			return nil
+		}
+	}
+	if len(f.Downloads) == 0 {
+		return fmt.Errorf("无可用下载链接")
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o750); err != nil {
+		return err
+	}
+	var lastErr error
+	for _, rawURL := range f.Downloads {
+		u, err := url.Parse(strings.TrimSpace(rawURL))
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+			lastErr = fmt.Errorf("无效下载协议 %q", rawURL)
+			continue
+		}
+		if err := fetchAndVerifyMod(ctx, client, u.String(), dest, want512, want1); err == nil {
+			return nil
+		} else {
+			lastErr = err
+		}
+	}
+	return lastErr
+}
+
+func fetchAndVerifyMod(ctx context.Context, client *http.Client, dlURL, dest, want512, want1 string) error {
+	reqCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, dlURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", "RealmDeck/0.5")
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(dest), ".rd-mrpack-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	h512 := sha512.New()
+	h1 := sha1.New()
+	n, err := io.Copy(io.MultiWriter(tmp, h512, h1), io.LimitReader(resp.Body, maxRemoteModBytes+1))
+	_ = tmp.Close()
+	if err != nil {
+		return err
+	}
+	if n > maxRemoteModBytes {
+		return fmt.Errorf("文件超出 256 MiB 上限")
+	}
+	if want512 != "" && !strings.EqualFold(hex.EncodeToString(h512.Sum(nil)), want512) {
+		return fmt.Errorf("SHA-512 校验不匹配")
+	}
+	if want512 == "" && want1 != "" && !strings.EqualFold(hex.EncodeToString(h1.Sum(nil)), want1) {
+		return fmt.Errorf("SHA-1 校验不匹配")
+	}
+	if err := os.Rename(tmpPath, dest); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func downloadMrpackFiles(ctx context.Context, client *http.Client, serverDir string, files []mrpackFile, report *ModpackConvertReport) {
+	if client == nil {
+		client = &http.Client{Timeout: 60 * time.Second}
+	}
+	type task struct {
+		file mrpackFile
+		dest string
+	}
+	var queue []task
+	for _, f := range files {
+		if strings.EqualFold(strings.TrimSpace(f.Env.Server), "unsupported") {
+			report.RemovedClientOnly = append(report.RemovedClientOnly, ModClassification{
+				File:   filepath.Base(strings.ReplaceAll(f.Path, "\\", "/")),
+				Side:   "client",
+				Reason: "modrinth.index.json 声明 env.server=unsupported",
+			})
+			continue
+		}
+		dest, err := resolveSafeModpackPath(serverDir, f.Path)
+		if err != nil {
+			report.RemoteFailed++
+			report.Warnings = append(report.Warnings, fmt.Sprintf("跳过不安全远程条目 %s：%s", f.Path, err.Error()))
+			continue
+		}
+		queue = append(queue, task{file: f, dest: dest})
+	}
+	if len(queue) == 0 {
+		return
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for _, t := range queue {
+		wg.Add(1)
+		go func(tk task) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if err := downloadMrpackFile(ctx, client, tk.file, tk.dest); err != nil {
+				mu.Lock()
+				report.RemoteFailed++
+				report.Warnings = append(report.Warnings, fmt.Sprintf("远程模组下载失败 %s：%s", tk.file.Path, err.Error()))
+				mu.Unlock()
+				return
+			}
+			mu.Lock()
+			report.RemoteDownloaded++
+			mu.Unlock()
+		}(t)
+	}
+	wg.Wait()
 }
 
 // AnalyzeCrashLines detects common Minecraft modpack startup errors and returns Chinese hints.

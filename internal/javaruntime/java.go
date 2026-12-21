@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/cheartl-Lxh/realmdeck/internal/installer"
+	"github.com/cheartl-Lxh/realmdeck/internal/runner"
 )
 
 var reJavaMajor = regexp.MustCompile(`version "([0-9]+)(?:\.([0-9]+))?`)
@@ -43,7 +44,9 @@ func RequiredMajor(mcVersion string) int {
 
 // ProbeMajor executes `<javaBin> -version` and returns the detected major version.
 func ProbeMajor(javaBin string) (int, error) {
-	out, err := exec.Command(javaBin, "-version").CombinedOutput()
+	cmd := exec.Command(javaBin, "-version")
+	runner.HideConsoleWindow(cmd)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return 0, err
 	}

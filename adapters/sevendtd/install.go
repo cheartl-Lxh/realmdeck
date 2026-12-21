@@ -19,6 +19,7 @@ import (
 	"github.com/cheartl-Lxh/realmdeck/internal/adapter"
 	"github.com/cheartl-Lxh/realmdeck/internal/config"
 	"github.com/cheartl-Lxh/realmdeck/internal/installer"
+	"github.com/cheartl-Lxh/realmdeck/internal/runner"
 	"github.com/cheartl-Lxh/realmdeck/internal/steamcmd"
 )
 
@@ -226,6 +227,7 @@ func (a *Adapter) InstallServer(ctx context.Context, inst *config.Instance, inst
 
 	cmd := exec.CommandContext(ctx, steamBin, args...)
 	cmd.Dir = filepath.Dir(steamBin)
+	runner.HideConsoleWindow(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

@@ -64,7 +64,7 @@ func (s *Server) handleImportModpack(w http.ResponseWriter, r *http.Request, ses
 	_ = tmp.Close()
 
 	srvDir := inst.ResolvedServerDir(instDir)
-	report, err := minecraft.ImportModpackZip(tmpPath, srvDir, mode)
+	report, err := minecraft.ImportModpackZipWithContext(r.Context(), tmpPath, srvDir, mode, nil)
 	if err != nil {
 		_ = s.Store.AppendEvent(db.EventEntry{
 			InstanceID: id, EventType: "modpack_import_failed", Message: err.Error(), Result: "error",
@@ -75,6 +75,9 @@ func (s *Server) handleImportModpack(w http.ResponseWriter, r *http.Request, ses
 
 	msg := fmt.Sprintf("整合包处理完成（mode=%s, format=%s）：总模组 %d，保留 %d，移除客户端模组 %d",
 		report.Mode, report.Format, report.TotalMods, report.KeptMods, len(report.RemovedClientOnly))
+	if report.RemoteDownloaded > 0 || report.RemoteFailed > 0 {
+		msg += fmt.Sprintf("，远程下载 %d（失败 %d）", report.RemoteDownloaded, report.RemoteFailed)
+	}
 	_ = s.Store.AppendAudit(db.AuditEntry{
 		Actor: sess.Username, Role: sess.Role, Action: "import_modpack",
 		Target: id, ParamsSummary: msg, Result: "ok",

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/cheartl-Lxh/realmdeck/internal/installer"
+	"github.com/cheartl-Lxh/realmdeck/internal/runner"
 )
 
 const (
@@ -94,6 +95,7 @@ func ParseProgressPercent(line string) (float64, bool) {
 func Run(ctx context.Context, steamBin string, args []string, onLine func(line string)) error {
 	cmd := exec.CommandContext(ctx, steamBin, args...)
 	cmd.Dir = filepath.Dir(steamBin)
+	runner.HideConsoleWindow(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
