@@ -17,8 +17,9 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/cheartl-Lxh/realmdeck/adapters/minecraft"
 	"github.com/cheartl-Lxh/realmdeck/adapters/sevendtd"
-	"github.com/cheartl-Lxh/realmdeck/adapters/tshock"
+	"github.com/cheartl-Lxh/realmdeck/adapters/tmodloader"
 	"github.com/cheartl-Lxh/realmdeck/internal/db"
 	"github.com/cheartl-Lxh/realmdeck/internal/server"
 	"github.com/cheartl-Lxh/realmdeck/web"
@@ -223,7 +224,7 @@ func cmdServe(dataDir string, args []string, stdout io.Writer) error {
 		_, _ = fmt.Fprintf(stdout, "WARNING: binding %s beyond loopback; do NOT expose management port to the public internet\n", *listen)
 	}
 	_, _ = fmt.Fprintf(stdout, "RealmDeck %s listening on http://%s\n", version, *listen)
-	api := server.New(dataDir, *listen, version, st, sevendtd.NewAdapter(), tshock.NewAdapter())
+	api := server.New(dataDir, *listen, version, st, sevendtd.NewAdapter(), tmodloader.NewAdapter(), minecraft.NewAdapter())
 	api.UIFS = web.DistFS()
 	srv := &http.Server{
 		Addr:              *listen,

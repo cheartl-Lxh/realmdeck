@@ -567,6 +567,28 @@ func (s *Store) ListInstances() ([]InstanceSummary, error) {
 	return out, rows.Err()
 }
 
+// DeleteInstance removes an instance and its associated index rows in one transaction.
+func (s *Store) DeleteInstance(id string) error {
+	tx, err := s.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, q := range []string{
+		`DELETE FROM item_catalog WHERE instance_id = ?`,
+		`DELETE FROM snapshot WHERE instance_id = ?`,
+		`DELETE FROM mod WHERE instance_id = ?`,
+		`DELETE FROM job WHERE instance_id = ?`,
+		`DELETE FROM event WHERE instance_id = ?`,
+		`DELETE FROM instance WHERE id = ?`,
+	} {
+		if _, err := tx.Exec(q, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) UpsertUser(username, passwordHash, role string) error {
 	if username == "" || passwordHash == "" {
 		return fmt.Errorf("username and password hash are required")

@@ -226,3 +226,58 @@ func TestWizardLinkExistingDirAndCustomSavePath(t *testing.T) {
 		t.Fatalf("expected scanned worlds in settings response: %d %s", getSet.Code, getSet.Body.String())
 	}
 }
+
+func TestDeleteInstanceAndDefaultVersion(t *testing.T) {
+	dataDir := t.TempDir()
+	st, err := db.Open(filepath.Join(dataDir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	srv := New(dataDir, "127.0.0.1:18080", "0.5.0-m2", st, sevendtd.NewAdapter(), tshock.NewAdapter())
+	srv.Probe = func(int) bool { return true }
+	srv.MinFreeBytes = 1024
+	_, do := loginTestServer(t, dataDir, srv)
+
+	// Default version for TShock must be "latest" (from Setup.Versions[0]), not "public".
+	r := do(http.MethodPost, "/api/instances", bytes.NewBufferString(`{"id":"del-ts","game":"tshock"}`), "application/json")
+	if r.Code != http.StatusCreated || !strings.Contains(r.Body.String(), `"version":"latest"`) {
+		t.Fatalf("expected tshock default version=latest, got %d %s", r.Code, r.Body.String())
+	}
+
+	// Missing ?confirm=true must return 400.
+	if r := do(http.MethodDelete, "/api/instances/del-ts", nil, ""); r.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 without confirm=true, got %d %s", r.Code, r.Body.String())
+	}
+
+	// Running instance must return 409.
+	if err := st.SetInstanceRuntime("del-ts", "running", 12345); err != nil {
+		t.Fatal(err)
+	}
+	if r := do(http.MethodDelete, "/api/instances/del-ts?confirm=true", nil, ""); r.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on running instance delete, got %d %s", r.Code, r.Body.String())
+	}
+
+	// Stopped incomplete instance deletes cleanly and never touches an external linked directory.
+	extDir := t.TempDir()
+	marker := filepath.Join(extDir, "keep.txt")
+	if err := os.WriteFile(marker, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetInstanceRuntime("del-ts", "stopped", 0); err != nil {
+		t.Fatal(err)
+	}
+	if r := do(http.MethodDelete, "/api/instances/del-ts?confirm=true", nil, ""); r.Code != http.StatusOK {
+		t.Fatalf("delete failed: %d %s", r.Code, r.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "instances", "del-ts")); !os.IsNotExist(err) {
+		t.Fatalf("expected instance dir removed, stat err=%v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("expected external dir untouched, err=%v", err)
+	}
+	if list, _ := st.ListInstances(); len(list) != 0 {
+		t.Fatalf("expected instance removed from DB, got %+v", list)
+	}
+}

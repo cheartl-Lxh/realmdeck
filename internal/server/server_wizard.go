@@ -184,7 +184,12 @@ func (s *Server) handleStartInstall(w http.ResponseWriter, r *http.Request, sess
 	}
 
 	if req.Source != "link" {
-		targetCheck := nearestExistingDir(next.ResolvedServerDir(instDir))
+		targetDir := next.ResolvedServerDir(instDir)
+		if err := os.MkdirAll(targetDir, 0o750); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "无法自动创建安装目录：" + err.Error()})
+			return
+		}
+		targetCheck := nearestExistingDir(targetDir)
 		if err := space.EnsureCanStart(targetCheck, s.minFree()); err != nil {
 			writeJSON(w, http.StatusInsufficientStorage, map[string]string{"error": err.Error()})
 			return
@@ -227,10 +232,14 @@ func (s *Server) handleStartInstall(w http.ResponseWriter, r *http.Request, sess
 		SteamPass: req.SteamPass,
 	}
 
-	// Never log Steam credentials or full local paths in audit logs.
+	// Never log Steam credentials in audit logs.
 	_ = s.Store.AppendAudit(db.AuditEntry{
 		Actor: sess.Username, Role: sess.Role, Action: "install_server",
-		Target: id, ParamsSummary: fmt.Sprintf("source=%s version=%s", opts.Source, opts.Version), Result: "started",
+		Target: id, ParamsSummary: fmt.Sprintf("source=%s version=%s dir=%s", opts.Source, opts.Version, opts.ServerDir), Result: "started",
+	})
+	_ = s.Store.AppendEvent(db.EventEntry{
+		InstanceID: id, EventType: "server_install_started",
+		Message: fmt.Sprintf("开始安装服务端：source=%s version=%s dir=%s", opts.Source, opts.Version, opts.ServerDir), Result: "ok",
 	})
 
 	go func() {
@@ -384,6 +393,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request, se
 	saveRoot := next.ResolvedSaveDir(instDir)
 	if sc, ok := ad.(adapter.SettingsConfigurator); ok {
 		if err := sc.ApplySettings(&next, instDir, saveRoot, req.Values); err != nil {
+			_ = s.Store.AppendEvent(db.EventEntry{
+				InstanceID: id, EventType: "settings_update_failed",
+				Message: "保存世界与服务器设置失败：" + err.Error(), Result: "error",
+			})
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
@@ -406,6 +419,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request, se
 	_ = s.Store.AppendAudit(db.AuditEntry{
 		Actor: sess.Username, Role: sess.Role, Action: "update_settings",
 		Target: id, ParamsSummary: strings.Join(changedKeys, ","), Result: "ok",
+	})
+	_ = s.Store.AppendEvent(db.EventEntry{
+		InstanceID: id, EventType: "settings_updated",
+		Message: fmt.Sprintf("已更新配置：world=%s save_dir=%s keys=%s", next.GameName, saveRoot, strings.Join(changedKeys, ",")), Result: "ok",
 	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":     "ok",

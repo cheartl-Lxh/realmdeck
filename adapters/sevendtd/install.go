@@ -19,17 +19,15 @@ import (
 	"github.com/cheartl-Lxh/realmdeck/internal/adapter"
 	"github.com/cheartl-Lxh/realmdeck/internal/config"
 	"github.com/cheartl-Lxh/realmdeck/internal/installer"
+	"github.com/cheartl-Lxh/realmdeck/internal/steamcmd"
 )
 
 const (
-	steamCMDWinURL       = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip"
-	steamCMDLinuxURL     = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz"
 	defaultAppInfoAPIURL = "https://api.steamcmd.net/v1/info/" + AppID
 )
 
 var (
-	reXMLProp       = regexp.MustCompile(`<property\s+name="([^"]+)"\s+value="([^"]*)"\s*/>`)
-	reSteamProgress = regexp.MustCompile(`progress:\s*([0-9]+(?:\.[0-9]+)?)`)
+	reXMLProp = regexp.MustCompile(`<property\s+name="([^"]+)"\s+value="([^"]*)"\s*/>`)
 )
 
 func (a *Adapter) CheckInstalled(inst *config.Instance, instDir string) adapter.InstallStatus {
@@ -249,17 +247,15 @@ func (a *Adapter) InstallServer(ctx context.Context, inst *config.Instance, inst
 			tail = tail[1:]
 		}
 		tail = append(tail, line)
-		if m := reSteamProgress.FindStringSubmatch(line); len(m) == 2 {
-			if f, err := strconv.ParseFloat(m[1], 64); err == nil {
-				pct := 20 + int(f*0.75)
-				if pct > 95 {
-					pct = 95
-				}
-				if pct > lastPct {
-					lastPct = pct
-				}
-				progress(lastPct, line)
+		if f, ok := steamcmd.ParseProgressPercent(line); ok {
+			pct := 20 + int(f*0.75)
+			if pct > 95 {
+				pct = 95
 			}
+			if pct > lastPct {
+				lastPct = pct
+			}
+			progress(lastPct, line)
 		}
 	}
 	if err := cmd.Wait(); err != nil {
@@ -273,47 +269,7 @@ func (a *Adapter) InstallServer(ctx context.Context, inst *config.Instance, inst
 }
 
 func (a *Adapter) ensureSteamCMD(ctx context.Context, dataDir string, progress func(pct int, msg string)) (string, error) {
-	scDir := filepath.Join(dataDir, "runtimes", "steamcmd")
-	exeName := "steamcmd.sh"
-	dlURL := steamCMDLinuxURL
-	if runtime.GOOS == "windows" {
-		exeName = "steamcmd.exe"
-		dlURL = steamCMDWinURL
-	}
-	if a.SteamCMDDownloadURL != "" {
-		dlURL = a.SteamCMDDownloadURL
-	}
-	binPath := filepath.Join(scDir, exeName)
-	if _, err := os.Stat(binPath); err == nil {
-		return binPath, nil
-	}
-	progress(5, "首次安装，正在下载 SteamCMD 运行时…")
-	ext := ".tar.gz"
-	if strings.HasSuffix(strings.ToLower(dlURL), ".zip") {
-		ext = ".zip"
-	}
-	archPath := filepath.Join(scDir, "steamcmd-download"+ext)
-	defer func() { _ = os.Remove(archPath) }()
-
-	if err := installer.DownloadFile(ctx, a.HTTPClient, dlURL, archPath, func(pct int) {
-		progress(5+pct/10, fmt.Sprintf("正在下载 SteamCMD（%d%%）…", pct))
-	}); err != nil {
-		return "", err
-	}
-	progress(16, "正在解压 SteamCMD…")
-	if ext == ".zip" {
-		if err := installer.ExtractZipSafe(archPath, scDir); err != nil {
-			return "", err
-		}
-	} else {
-		if err := installer.ExtractTarGzSafe(archPath, scDir); err != nil {
-			return "", err
-		}
-	}
-	if _, err := os.Stat(binPath); err != nil {
-		return "", fmt.Errorf("steamcmd executable %s missing after extract", exeName)
-	}
-	return binPath, nil
+	return steamcmd.Ensure(ctx, dataDir, a.SteamCMDDownloadURL, a.HTTPClient, progress)
 }
 
 func validateLocalServerDir(dir string) error {

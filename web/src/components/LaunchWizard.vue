@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from '../api'
+import DirPicker from './DirPicker.vue'
 import InstanceOps from './InstanceOps.vue'
 
 export interface FieldOption {
@@ -52,6 +53,8 @@ export interface FeatureSpec {
   commands?: boolean
   mods?: boolean
   mods_label?: string
+  mods_workshop?: boolean
+  workshop_app_id?: string
   item_catalog?: boolean
   item_quality?: boolean
   item_quality_hint?: string
@@ -116,6 +119,7 @@ const emit = defineEmits<{
   error: [msg: string]
   started: [id: string]
   refresh: []
+  requestDelete: [id: string]
 }>()
 
 const step = ref<1 | 2 | 3 | 4 | 5>(1)
@@ -126,6 +130,7 @@ const customId = ref('')
 
 const versions = ref<VersionOption[]>([])
 const loadingVersions = ref(false)
+let versionReqSeq = 0
 const installSource = ref<'auto' | 'link' | 'local'>('auto')
 const selectedVersion = ref('')
 const customVersion = ref('')
@@ -134,6 +139,7 @@ const localDir = ref('')
 const steamUser = ref('')
 const steamPass = ref('')
 const installState = ref<InstallResponse | null>(null)
+const installDismissedJobId = ref<number | null>(null)
 let pollTimer: number | null = null
 
 const settingsData = ref<SettingsResponse | null>(null)
@@ -142,7 +148,25 @@ const customCombobox = ref<Record<string, boolean>>({})
 const needsWorldConfirm = ref(false)
 const creating = ref(false)
 const savingSettings = ref(false)
+const settingsError = ref('')
 const starting = ref(false)
+const dirPicker = ref<InstanceType<typeof DirPicker> | null>(null)
+const dirPickTarget = ref<'server' | 'local' | 'save'>('server')
+
+function openDirPicker(target: 'server' | 'local' | 'save') {
+  dirPickTarget.value = target
+  let initial = ''
+  if (target === 'server') initial = serverDirInput.value || installState.value?.server_dir || ''
+  if (target === 'local') initial = localDir.value || ''
+  if (target === 'save') initial = formValues.value.save_dir || settingsData.value?.save_dir || ''
+  dirPicker.value?.open(initial)
+}
+
+function onDirPicked(picked: string) {
+  if (dirPickTarget.value === 'server') serverDirInput.value = picked
+  else if (dirPickTarget.value === 'local') localDir.value = picked
+  else if (dirPickTarget.value === 'save') formValues.value.save_dir = picked
+}
 
 const activeAdapter = computed(() => props.adapters.find((a) => a.id === selectedGame.value) || props.adapters[0])
 const installedReady = computed(() => Boolean(installState.value?.status?.installed))
@@ -163,14 +187,14 @@ function fmtBytes(n?: number): string {
   return `${(n / 1024).toFixed(0)} KB`
 }
 
-function fmtDefaultPorts(ad: AdapterInfo): string {
+function defaultPortList(ad: AdapterInfo): string[] {
   const parts: string[] = []
   for (const p of ad.ports || []) {
     if (!p.default_port) continue
     if (p.count > 1) parts.push(`${p.protocol.toUpperCase()} ${p.default_port}-${p.default_port + p.count - 1}`)
     else parts.push(`${p.protocol.toUpperCase()} ${p.default_port}`)
   }
-  return parts.join(' · ')
+  return parts
 }
 
 function stopPoll() {
@@ -180,18 +204,33 @@ function stopPoll() {
   }
 }
 
+function resetVersionState() {
+  versionReqSeq++
+  versions.value = []
+  selectedVersion.value = ''
+  customVersion.value = ''
+  loadingVersions.value = false
+}
+
 function pickGame(id: string) {
+  if (selectedGame.value !== id) {
+    resetVersionState()
+  }
   selectedGame.value = id
   if (!customId.value || props.adapters.some((a) => customId.value.startsWith(a.id + '-'))) {
     customId.value = suggestId(id)
   }
 }
 
-function applyVersionList(vers: VersionOption[], currentVer: string) {
+function applyVersionList(vers: VersionOption[], currentVer: string, allowPreserveCustom = false) {
   versions.value = vers
-  if (selectedVersion.value === '__custom__') return
-  const target = selectedVersion.value || currentVer || vers[0]?.id || ''
-  if (!target) return
+  if (allowPreserveCustom && selectedVersion.value === '__custom__') return
+  const target = (allowPreserveCustom ? selectedVersion.value : '') || currentVer || vers[0]?.id || ''
+  if (!target) {
+    selectedVersion.value = ''
+    customVersion.value = ''
+    return
+  }
   if (vers.some((v) => v.id === target)) {
     selectedVersion.value = target
     customVersion.value = ''
@@ -200,21 +239,25 @@ function applyVersionList(vers: VersionOption[], currentVer: string) {
     customVersion.value = target
   } else {
     selectedVersion.value = vers[0]?.id || ''
+    customVersion.value = ''
   }
 }
 
-async function fetchOfficialVersions(currentVer = '') {
-  if (!selectedGame.value) return
+async function fetchOfficialVersions(currentVer = '', gameOverride = '') {
+  const game = gameOverride || selectedGame.value
+  if (!game) return
+  const seq = ++versionReqSeq
   loadingVersions.value = true
   try {
-    const vers = await api<VersionOption[]>(`/api/adapters/${selectedGame.value}/versions`)
+    const vers = await api<VersionOption[]>(`/api/adapters/${game}/versions`)
+    if (seq !== versionReqSeq || selectedGame.value !== game) return
     if (vers?.length) {
-      applyVersionList(vers, currentVer)
+      applyVersionList(vers, currentVer, true)
     }
   } catch {
-    // Keep fallback versions already populated from setup.versions.
+    // Keep fallback versions already populated for this exact game.
   } finally {
-    loadingVersions.value = false
+    if (seq === versionReqSeq) loadingVersions.value = false
   }
 }
 
@@ -225,10 +268,15 @@ async function loadStep2(): Promise<boolean> {
       api<{ instance: { game: string; version: string } }>(`/api/instances/${instanceId.value}`),
       api<InstallResponse>(`/api/instances/${instanceId.value}/install`),
     ])
+    const gameChanged = selectedGame.value !== instInfo.instance.game
     selectedGame.value = instInfo.instance.game
-    const fallback = activeAdapter.value?.setup?.versions || []
-    if (versions.value.length === 0 && fallback.length > 0) {
-      applyVersionList(fallback, instInfo.instance.version)
+    const adapterForGame = props.adapters.find((a) => a.id === instInfo.instance.game)
+    const fallback = adapterForGame?.setup?.versions || []
+    if (gameChanged || versions.value.length === 0) {
+      resetVersionState()
+      if (fallback.length > 0) {
+        applyVersionList(fallback, instInfo.instance.version, false)
+      }
     }
     installState.value = instRes
     if (!serverDirInput.value && instRes.server_dir_raw && instRes.server_dir_raw !== 'server') {
@@ -237,10 +285,10 @@ async function loadStep2(): Promise<boolean> {
     if (instRes.installing && pollTimer === null) {
       pollTimer = window.setInterval(() => void refreshInstall(), 1000)
     }
-    void fetchOfficialVersions(instInfo.instance.version)
+    void fetchOfficialVersions(instInfo.instance.version, instInfo.instance.game)
     return Boolean(instRes.status?.installed)
   } catch (e) {
-    emit('error', (e as Error).message)
+    emit('error', `加载安装状态失败：${(e as Error).message}`)
     return false
   }
 }
@@ -286,7 +334,7 @@ async function loadStep3() {
     customCombobox.value = nextCustom
     needsWorldConfirm.value = false
   } catch (e) {
-    emit('error', (e as Error).message)
+    emit('error', `读取配置失败：${(e as Error).message}`)
   }
 }
 
@@ -295,9 +343,7 @@ watch(
   async (id) => {
     stopPoll()
     installSource.value = 'auto'
-    selectedVersion.value = ''
-    customVersion.value = ''
-    versions.value = []
+    resetVersionState()
     serverDirInput.value = ''
     localDir.value = ''
     steamUser.value = ''
@@ -337,13 +383,13 @@ async function createInstanceStep() {
       }),
     })
     instanceId.value = id
-    selectedVersion.value = ''
+    resetVersionState()
     emit('notify', `已创建实例 ${id} 并分配端口，请继续选择版本并安装服务端。`)
     emit('refresh')
     step.value = 2
     await loadStep2()
   } catch (e) {
-    emit('error', (e as Error).message)
+    emit('error', `创建实例失败：${(e as Error).message}`)
   } finally {
     creating.value = false
   }
@@ -380,7 +426,7 @@ async function startInstall() {
     stopPoll()
     pollTimer = window.setInterval(() => void refreshInstall(), 1000)
   } catch (e) {
-    emit('error', (e as Error).message)
+    emit('error', `启动安装失败：${(e as Error).message}`)
   }
 }
 
@@ -398,6 +444,7 @@ async function goStep(target: 1 | 2 | 3 | 4 | 5) {
 async function saveSettingsStep(confirmWorld: boolean) {
   if (!instanceId.value) return
   savingSettings.value = true
+  settingsError.value = ''
   try {
     await api(`/api/instances/${instanceId.value}/settings`, {
       method: 'PUT',
@@ -416,7 +463,8 @@ async function saveSettingsStep(confirmWorld: boolean) {
       needsWorldConfirm.value = true
       return
     }
-    emit('error', err.message)
+    settingsError.value = err.message
+    emit('error', `保存设置失败：${err.message}`)
   } finally {
     savingSettings.value = false
   }
@@ -430,7 +478,7 @@ async function launchServer() {
     emit('notify', `实例 ${instanceId.value} 已启动${r.pid ? ` (PID ${r.pid})` : ''}！`)
     emit('started', instanceId.value)
   } catch (e) {
-    emit('error', (e as Error).message)
+    emit('error', `启动服务端失败：${(e as Error).message}`)
   } finally {
     starting.value = false
   }
@@ -476,9 +524,11 @@ async function launchServer() {
           :class="{ selected: selectedGame === ad.id }"
           @click="pickGame(ad.id)"
         >
-          <strong>{{ ad.name }}</strong>
-          <span class="muted">{{ ad.setup?.summary || ad.id }}</span>
-          <span v-if="fmtDefaultPorts(ad)" class="muted"><code>{{ fmtDefaultPorts(ad) }}</code></span>
+          <strong class="game-card-title">{{ ad.name }}</strong>
+          <span class="muted game-card-desc">{{ ad.setup?.summary || ad.id }}</span>
+          <div v-if="defaultPortList(ad).length" class="port-chips">
+            <code v-for="pt in defaultPortList(ad)" :key="pt" class="port-chip">{{ pt }}</code>
+          </div>
         </button>
       </div>
       <div class="field">
@@ -497,7 +547,7 @@ async function launchServer() {
 
     <!-- Step 2: Version & Server install / link / local import -->
     <div v-else-if="step === 2">
-      <div v-if="installState" class="banner" :class="{ ok: installedReady, error: installState.job?.status === 'failed' }">
+      <div v-if="installState" class="banner" :class="{ ok: installedReady, error: !installedReady && installState.job?.status === 'failed' }">
         <div>
           <strong>{{ installState.status.message }}</strong>
           <span v-if="installState.status.executable"> · <code>{{ installState.status.executable }}</code></span>
@@ -509,12 +559,28 @@ async function launchServer() {
         </div>
       </div>
 
-      <div v-if="installState?.installing || installState?.job" style="margin-bottom: 1rem">
+      <div v-if="installState?.installing" style="margin-bottom: 1rem">
         <div class="row" style="justify-content: space-between; margin-bottom: 0.25rem">
-          <span class="muted">{{ installState.message || installState.job?.status }}</span>
+          <span class="muted">{{ installState.message || '正在安装…' }}</span>
           <span class="muted">{{ installState.job?.progress ?? 0 }}%</span>
         </div>
         <progress class="progress-bar" :value="installState.job?.progress ?? 0" max="100"></progress>
+      </div>
+      <div
+        v-else-if="installState?.job && installState.job.id !== installDismissedJobId && installState.job.status === 'failed'"
+        class="banner error"
+        style="margin-bottom: 1rem; display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem"
+      >
+        <div style="min-inline-size: 0">
+          <strong>上次安装失败</strong><span v-if="installState.job.error_msg">：{{ installState.job.error_msg }}</span>
+        </div>
+        <button
+          type="button"
+          class="ghost"
+          style="min-block-size: 26px; padding: 0.1rem 0.45rem; flex: none"
+          aria-label="关闭提示"
+          @click="installDismissedJobId = installState!.job!.id"
+        >关闭</button>
       </div>
 
       <div class="row" style="margin-bottom: 0.85rem">
@@ -537,6 +603,13 @@ async function launchServer() {
           @click="installSource = 'local'"
         >复制导入本机目录</button>
         <button type="button" @click="refreshInstall">重新检测服务端</button>
+        <button
+          v-if="instanceId && !installState?.installing"
+          type="button"
+          class="danger"
+          style="margin-inline-start: auto"
+          @click="emit('requestDelete', instanceId)"
+        >删除此实例</button>
       </div>
 
       <form v-if="installSource === 'auto'" @submit.prevent="startInstall">
@@ -559,8 +632,11 @@ async function launchServer() {
           <input id="wiz-custom-ver" v-model="customVersion" required placeholder="例如：alpha21.2 / v3.4.0 / v5.2.4" />
         </div>
         <div class="field">
-          <label for="wiz-srv-dir">服务端安装路径（留空使用默认实例目录，可填其他盘符如 D:\GameServers\{{ instanceId }}）</label>
-          <input id="wiz-srv-dir" v-model="serverDirInput" :placeholder="installState?.server_dir || 'server'" />
+          <label for="wiz-srv-dir">服务端安装路径（不存在会自动创建，留空使用默认目录）</label>
+          <div class="input-with-btn">
+            <input id="wiz-srv-dir" v-model="serverDirInput" :placeholder="installState?.server_dir || 'server'" />
+            <button type="button" @click="openDirPicker('server')">选择目录…</button>
+          </div>
         </div>
         <details v-if="activeAdapter?.setup?.supports_steam_auth" style="margin-bottom: 0.85rem">
           <summary class="muted" style="cursor: pointer">高级：私有加密分支 Steam 登录（公开版与历史稳定版无需填写）</summary>
@@ -590,12 +666,18 @@ async function launchServer() {
             : (activeAdapter?.setup?.local_import_hint || '将本机已有服务端文件复制隔离到实例目录中。') }}
         </p>
         <div class="field">
-          <label for="wiz-local-dir">本地服务端绝对路径 *</label>
-          <input id="wiz-local-dir" v-model="localDir" required placeholder="例如：D:\Games\7DTDServer 或 /opt/tshock" />
+          <label for="wiz-local-dir">本地服务端绝对路径<span class="req-mark">*</span></label>
+          <div class="input-with-btn">
+            <input id="wiz-local-dir" v-model="localDir" required placeholder="例如：D:\apps\fwduan 或 /opt/tshock" />
+            <button type="button" @click="openDirPicker('local')">选择目录…</button>
+          </div>
         </div>
         <div v-if="installSource === 'local'" class="field">
-          <label for="wiz-copy-srv-dir">目标安装路径（留空则复制到默认实例目录）</label>
-          <input id="wiz-copy-srv-dir" v-model="serverDirInput" :placeholder="installState?.server_dir || 'server'" />
+          <label for="wiz-copy-srv-dir">目标安装路径（不存在会自动创建，留空复制到默认实例目录）</label>
+          <div class="input-with-btn">
+            <input id="wiz-copy-srv-dir" v-model="serverDirInput" :placeholder="installState?.server_dir || 'server'" />
+            <button type="button" @click="openDirPicker('server')">选择目录…</button>
+          </div>
         </div>
         <div class="row">
           <button type="submit" class="primary" :disabled="installState?.installing">
@@ -671,7 +753,10 @@ async function launchServer() {
         </div>
         <div class="field">
           <label for="set-save-dir">存档目录（可填绝对路径放到其他磁盘）</label>
-          <input id="set-save-dir" v-model="formValues.save_dir" placeholder="saves" />
+          <div class="input-with-btn">
+            <input id="set-save-dir" v-model="formValues.save_dir" placeholder="saves" />
+            <button type="button" @click="openDirPicker('save')">选择目录…</button>
+          </div>
           <span class="muted">当前解析路径：<code>{{ settingsData.save_dir }}</code></span>
         </div>
       </div>
@@ -696,13 +781,16 @@ async function launchServer() {
         </div>
       </div>
 
-      <p v-if="needsWorldConfirm" class="banner error" role="alert">
+      <p v-if="settingsError" class="banner error" role="alert" style="margin-top: 0.9rem">
+        保存失败：{{ settingsError }}
+      </p>
+      <p v-if="needsWorldConfirm" class="banner error" role="alert" style="margin-top: 0.9rem">
         检测到世界/存档绑定变更，可能开启新存档。如确认变更，请再次点击“确认变更并保存”。
       </p>
-      <div class="row">
+      <div class="row" style="margin-top: 1rem">
         <button type="button" @click="goStep(2)">← 上一步</button>
         <button type="submit" :class="needsWorldConfirm ? 'danger' : 'primary'" :disabled="savingSettings">
-          {{ needsWorldConfirm ? '确认变更并保存 →' : '保存设置并下一步 →' }}
+          {{ savingSettings ? '保存中…' : needsWorldConfirm ? '确认变更并保存 →' : '保存设置并下一步 →' }}
         </button>
       </div>
     </form>
@@ -731,7 +819,7 @@ async function launchServer() {
     <div v-else-if="step === 5">
       <div class="banner ok">
         <p style="margin: 0 0 0.35rem">
-          一切就绪！实例 <strong>{{ instanceId }}</strong>（{{ activeAdapter?.name }} · 版本 <code>{{ selectedVersion || settingsData?.version || 'public' }}</code>）已完成安装与配置。
+          一切就绪！实例 <strong>{{ instanceId }}</strong>（{{ activeAdapter?.name }} · 版本 <code>{{ (selectedVersion === '__custom__' ? customVersion : selectedVersion) || settingsData?.version || activeAdapter?.setup?.versions?.[0]?.id || 'latest' }}</code>）已完成安装与配置。
         </p>
         <p class="muted" style="margin: 0">
           服务端目录：<code>{{ settingsData?.server_dir || installState?.server_dir }}</code> · 存档目录：<code>{{ settingsData?.save_dir || installState?.save_dir }}</code>
@@ -744,5 +832,6 @@ async function launchServer() {
         </button>
       </div>
     </div>
+    <DirPicker ref="dirPicker" @select="onDirPicked" />
   </section>
 </template>

@@ -58,6 +58,8 @@ type ModStatus struct {
 	Enabled    bool     `json:"enabled"`
 	HasModInfo bool     `json:"has_mod_info"`
 	HasDLL     bool     `json:"has_dll"`
+	HasTMod    bool     `json:"has_tmod,omitempty"`
+	WorkshopID string   `json:"workshop_id,omitempty"`
 	SourceFile string   `json:"source_file,omitempty"`
 	SHA256     string   `json:"sha256,omitempty"`
 	Warnings   []string `json:"warnings,omitempty"`
@@ -560,6 +562,23 @@ func bytesTrimBOM(b []byte) []byte {
 
 func inspectModDir(modDir, folder string, enabled bool) ModStatus {
 	name, ver, hasInfo, hasDisplayName := parseModInfoMeta(modDir)
+	tmodPath, ws := findFirstTModAndWorkshop(modDir)
+	hasTMod := tmodPath != ""
+	if hasTMod {
+		if meta, err := ParseTmodFile(tmodPath); err == nil {
+			if meta.Name != "" && name == "" {
+				name = meta.Name
+			}
+			if meta.Version != "" && ver == "" {
+				ver = meta.Version
+			}
+		}
+		if ws.Title != "" && name != "" && !strings.EqualFold(ws.Title, name) {
+			name = fmt.Sprintf("%s (%s)", ws.Title, name)
+		} else if ws.Title != "" && name == "" {
+			name = ws.Title
+		}
+	}
 	if name == "" {
 		name = folder
 	}
@@ -575,10 +594,10 @@ func inspectModDir(modDir, folder string, enabled bool) ModStatus {
 		return nil
 	})
 	var warnings []string
-	if !hasInfo {
+	if !hasInfo && !hasTMod {
 		// Never delete directories without ModInfo.xml (e.g. config override folders like ULAutostop).
 		warnings = append(warnings, "missing ModInfo.xml (kept as config override)")
-	} else if !hasDisplayName {
+	} else if hasInfo && !hasDisplayName {
 		// Real 7dtd 3.4 logs: "does not define a non-empty DisplayName, ignoring".
 		warnings = append(warnings, "ModInfo.xml missing DisplayName (7dtd 2.x/3.x will ignore this mod)")
 	}
@@ -592,6 +611,8 @@ func inspectModDir(modDir, folder string, enabled bool) ModStatus {
 		Enabled:    enabled,
 		HasModInfo: hasInfo,
 		HasDLL:     hasDLL,
+		HasTMod:    hasTMod,
+		WorkshopID: ws.PublishedFileID,
 		Warnings:   warnings,
 	}
 }

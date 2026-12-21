@@ -201,7 +201,16 @@ func (s *Server) handleUploadMod(w http.ResponseWriter, r *http.Request, sess au
 		return
 	}
 
-	installed, err := mods.InstallZipBatch(instDir, filename, filePart, ad.Spec().Mods.AllowedExtensions, lim)
+	var installed []mods.ModStatus
+	if strings.EqualFold(filepath.Ext(filename), ".tmod") && allowsExtension(ad.Spec().Mods.AllowedExtensions, ".tmod") {
+		one, upErr := mods.InstallTModUpload(instDir, filename, filePart, lim)
+		err = upErr
+		if err == nil {
+			installed = []mods.ModStatus{one}
+		}
+	} else {
+		installed, err = mods.InstallZipBatch(instDir, filename, filePart, ad.Spec().Mods.AllowedExtensions, lim)
+	}
 	if err != nil {
 		_ = s.Store.AppendAudit(db.AuditEntry{
 			Actor: sess.Username, Role: sess.Role, Action: "upload_mod",

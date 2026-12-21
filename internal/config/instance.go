@@ -21,22 +21,22 @@ var validInstanceID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,39}$`)
 
 // Instance is the single source of truth persisted as instance.yaml.
 type Instance struct {
-	SchemaVersion int         `yaml:"schema_version"`
-	ID            string      `yaml:"id"`
-	DisplayName   string      `yaml:"display_name"`
-	Game          string      `yaml:"game"`
-	Version       string      `yaml:"version"`
-	ServerDir     string      `yaml:"server_dir"`
-	SaveDir       string      `yaml:"save_dir"`
-	GameWorld     string      `yaml:"game_world"`
-	GameName      string      `yaml:"game_name"`
-	Ports         PortsConfig `yaml:"ports"`
-	Backup        BackupCfg   `yaml:"backup"`
-	Guard         GuardCfg    `yaml:"guard"`
+	SchemaVersion int         `yaml:"schema_version" json:"schema_version"`
+	ID            string      `yaml:"id" json:"id"`
+	DisplayName   string      `yaml:"display_name" json:"display_name"`
+	Game          string      `yaml:"game" json:"game"`
+	Version       string      `yaml:"version" json:"version"`
+	ServerDir     string      `yaml:"server_dir" json:"server_dir"`
+	SaveDir       string      `yaml:"save_dir" json:"save_dir"`
+	GameWorld     string      `yaml:"game_world" json:"game_world"`
+	GameName      string      `yaml:"game_name" json:"game_name"`
+	Ports         PortsConfig `yaml:"ports" json:"ports"`
+	Backup        BackupCfg   `yaml:"backup" json:"backup"`
+	Guard         GuardCfg    `yaml:"guard" json:"guard"`
 	ServerKitURL  string      `yaml:"serverkit_url,omitempty" json:"serverkit_url,omitempty"`
 	ServerKitUser string      `yaml:"serverkit_user,omitempty" json:"-"`
 	ServerKitPass string      `yaml:"serverkit_pass,omitempty" json:"-"`
-	Mods          []ModEntry  `yaml:"mods"`
+	Mods          []ModEntry  `yaml:"mods" json:"mods"`
 }
 
 type PortsConfig struct {

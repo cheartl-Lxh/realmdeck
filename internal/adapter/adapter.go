@@ -31,6 +31,8 @@ type FeatureSpec struct {
 	Commands        bool   `yaml:"commands" json:"commands"`
 	Mods            bool   `yaml:"mods" json:"mods"`
 	ModsLabel       string `yaml:"mods_label,omitempty" json:"mods_label,omitempty"`
+	ModsWorkshop    bool   `yaml:"mods_workshop,omitempty" json:"mods_workshop,omitempty"`
+	WorkshopAppID   string `yaml:"workshop_app_id,omitempty" json:"workshop_app_id,omitempty"`
 	ItemCatalog     bool   `yaml:"item_catalog" json:"item_catalog"`
 	ItemQuality     bool   `yaml:"item_quality" json:"item_quality"`
 	ItemQualityHint string `yaml:"item_quality_hint,omitempty" json:"item_quality_hint,omitempty"`
@@ -214,6 +216,60 @@ type InventorySetupRequest struct {
 // InventorySetupProvider is optionally implemented by adapters with built-in inventory plugin setup.
 type InventorySetupProvider interface {
 	SetupInventoryPlugin(ctx context.Context, inst *config.Instance, instDir string, req InventorySetupRequest) (InventoryStatus, error)
+}
+
+// ConsoleSink sends a single command line to a running instance's stdin pipe.
+type ConsoleSink interface {
+	SendCommand(ctx context.Context, line string) (string, error)
+}
+
+// StdinAware is implemented by adapters (e.g., tModLoader) that control running processes via stdin.
+type StdinAware interface {
+	SetConsoleLookup(fn func(instID string) ConsoleSink)
+}
+
+// WorkshopItem describes one resolved Steam Workshop entry.
+type WorkshopItem struct {
+	PublishedFileID  string   `json:"published_file_id"`
+	Title            string   `json:"title"`
+	Description      string   `json:"description,omitempty"`
+	Tags             []string `json:"tags,omitempty"`
+	FileSize         int64    `json:"file_size"`
+	ConsumerAppID    int      `json:"consumer_app_id"`
+	PreviewURL       string   `json:"preview_url,omitempty"`
+	TimeUpdated      int64    `json:"time_updated,omitempty"`
+	Subscriptions    int64    `json:"subscriptions,omitempty"`
+	AppMatch         bool     `json:"app_match"`
+	AlreadyInstalled bool     `json:"already_installed,omitempty"`
+}
+
+// WorkshopResolveResult contains expanded metadata for a Steam Workshop item or collection.
+type WorkshopResolveResult struct {
+	Kind        string         `json:"kind"` // item | collection
+	RootID      string         `json:"root_id"`
+	Title       string         `json:"title"`
+	Description string         `json:"description,omitempty"`
+	AppID       string         `json:"app_id"`
+	Items       []WorkshopItem `json:"items"`
+	Warnings    []string       `json:"warnings,omitempty"`
+	TotalSize   int64          `json:"total_size"`
+}
+
+// WorkshopInstalledMod summarizes a mod installed or updated from Steam Workshop.
+type WorkshopInstalledMod struct {
+	PublishedFileID string `json:"published_file_id"`
+	Folder          string `json:"folder"`
+	Name            string `json:"name"`
+	Version         string `json:"version"`
+	SourceFile      string `json:"source_file"`
+	SHA256          string `json:"sha256"`
+}
+
+// WorkshopInstaller is optionally implemented by adapters supporting Steam Workshop mod downloads.
+type WorkshopInstaller interface {
+	WorkshopAppID() string
+	ResolveWorkshop(ctx context.Context, instDir, query string) (WorkshopResolveResult, error)
+	InstallWorkshop(ctx context.Context, inst *config.Instance, instDir, dataDir string, items []WorkshopItem, progress func(pct int, msg string)) ([]WorkshopInstalledMod, error)
 }
 
 // CommandResolver locates the dedicated server executable and startup arguments.

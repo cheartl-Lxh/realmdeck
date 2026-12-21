@@ -24,7 +24,7 @@ func NewAdapter() *Adapter { return &Adapter{} }
 func (a *Adapter) Spec() adapter.Spec {
 	return adapter.Spec{
 		ID:   "tshock",
-		Name: "泰拉瑞亚 (Terraria / TShock)",
+		Name: "泰拉瑞亚 · 原版服 (TShock)",
 		Ports: []adapter.PortSpec{
 			{Name: "game_tcp", Protocol: "tcp", DefaultPort: 7777, Count: 1, Step: 1},
 			// Reuse web_dashboard_tcp for TShock's built-in REST API port.
@@ -95,7 +95,7 @@ func (a *Adapter) Spec() adapter.Spec {
 			Players:     true,
 		},
 		Setup: adapter.SetupSpec{
-			Summary:             "从 GitHub Releases 自动下载对应平台的 TShock 服务端，或导入本地已解压目录。",
+			Summary:             "原版客户端直连 · 支持服务端 C# 插件 (.dll)、物品目录与 REST API，自动从 GitHub Releases 下载。",
 			SupportsAutoInstall: true,
 			SupportsLocalImport: true,
 			AllowCustomVersion:  true,

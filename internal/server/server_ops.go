@@ -34,13 +34,86 @@ func (s *Server) instancePaths(id string) (yamlPath, saveRoot, bakRoot string, e
 		nil
 }
 
+type volumeSpace struct {
+	Label      string   `json:"label"`
+	Path       string   `json:"path"`
+	FreeBytes  uint64   `json:"free_bytes"`
+	TotalBytes uint64   `json:"total_bytes"`
+	LowSpace   bool     `json:"low_space"`
+	Instances  []string `json:"instances"`
+}
+
+func volumeKey(p string) string {
+	abs, err := filepath.Abs(p)
+	if err == nil {
+		p = abs
+	}
+	if vol := filepath.VolumeName(p); vol != "" {
+		return strings.ToUpper(vol) + `\`
+	}
+	return "/"
+}
+
 func (s *Server) handleSpace(w http.ResponseWriter, _ *http.Request, _ auth.Session) {
 	rep, err := space.Inspect(s.DataDir, space.DefaultMinFreeBytes)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, rep)
+	vols := map[string]*volumeSpace{}
+	addVol := func(p, label string) {
+		key := volumeKey(p)
+		v, ok := vols[key]
+		if !ok {
+			vr, rErr := space.Inspect(nearestExistingDir(p), space.DefaultMinFreeBytes)
+			if rErr != nil {
+				return
+			}
+			v = &volumeSpace{
+				Label:      strings.TrimSuffix(key, `\`),
+				Path:       key,
+				FreeBytes:  vr.FreeBytes,
+				TotalBytes: vr.TotalBytes,
+				LowSpace:   vr.LowSpace,
+			}
+			if v.Label == "" {
+				v.Label = "/"
+			}
+			vols[key] = v
+		}
+		for _, ex := range v.Instances {
+			if ex == label {
+				return
+			}
+		}
+		v.Instances = append(v.Instances, label)
+	}
+	addVol(s.DataDir, "主程序")
+	if list, lErr := s.Store.ListInstances(); lErr == nil {
+		for _, it := range list {
+			yp := filepath.Join(s.DataDir, "instances", it.ID, config.InstanceFilename)
+			if inst, err := config.LoadInstance(yp); err == nil {
+				instDir := filepath.Dir(yp)
+				addVol(inst.ResolvedServerDir(instDir), it.ID)
+				addVol(inst.ResolvedSaveDir(instDir), it.ID)
+			}
+		}
+	}
+	volList := make([]volumeSpace, 0, len(vols))
+	for _, v := range vols {
+		volList = append(volList, *v)
+	}
+	sort.Slice(volList, func(i, j int) bool { return volList[i].Path < volList[j].Path })
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"data_dir":       rep.DataDir,
+		"total_bytes":    rep.TotalBytes,
+		"free_bytes":     rep.FreeBytes,
+		"min_free_bytes": rep.MinFreeBytes,
+		"low_space":      rep.LowSpace,
+		"breakdown":      rep.Breakdown,
+		"volumes":        volList,
+	})
 }
 
 func (s *Server) handleGetInstance(w http.ResponseWriter, r *http.Request, _ auth.Session) {
@@ -66,6 +139,132 @@ func (s *Server) handleGetInstance(w http.ResponseWriter, r *http.Request, _ aut
 		"pid":         pid,
 		"same_volume": backup.SameVolume(saveRoot, bakRoot),
 	})
+}
+
+func (s *Server) handleDeleteInstance(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+	id := r.PathValue("id")
+	if r.URL.Query().Get("confirm") != "true" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "deletion requires ?confirm=true"})
+		return
+	}
+	yamlPath, _, bakRoot, err := s.instancePaths(id)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	instDir := filepath.Dir(yamlPath)
+	inst, yamlLoadErr := config.LoadInstance(yamlPath)
+	status, pid, dbErr := s.Store.GetInstanceStatus(id)
+	if yamlLoadErr != nil && dbErr != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "instance not found"})
+		return
+	}
+
+	rt := s.getRuntime(id)
+	rt.mu.Lock()
+	running := rt.starting
+	if !running && rt.mgr != nil {
+		running, _ = rt.mgr.Status()
+	}
+	rt.mu.Unlock()
+	if running || status == "running" || status == "starting" || pid > 0 {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "请先停止运行中的实例再删除"})
+		return
+	}
+	if s.isInstalling(id) || s.isWorkshopInstalling(id) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "当前实例有正在进行的下载/安装任务，请等待完成后再删除"})
+		return
+	}
+
+	deleteServerFiles := r.URL.Query().Get("delete_server_files") == "true"
+	deleteBackups := r.URL.Query().Get("delete_backups") == "true"
+	var deletedPaths []string
+	var skippedPaths []string
+
+	if deleteServerFiles && inst != nil {
+		others, _ := s.Store.ListInstances()
+		usedDirs := map[string]bool{}
+		for _, o := range others {
+			if o.ID == id {
+				continue
+			}
+			oy := filepath.Join(s.DataDir, "instances", o.ID, config.InstanceFilename)
+			if oi, err := config.LoadInstance(oy); err == nil {
+				od := filepath.Dir(oy)
+				usedDirs[strings.ToLower(filepath.Clean(oi.ResolvedServerDir(od)))] = true
+				usedDirs[strings.ToLower(filepath.Clean(oi.ResolvedSaveDir(od)))] = true
+			}
+		}
+		for _, p := range []string{inst.ResolvedServerDir(instDir), inst.ResolvedSaveDir(instDir)} {
+			clean := filepath.Clean(p)
+			// Inside instDir will be removed by os.RemoveAll(instDir) anyway.
+			if strings.HasPrefix(strings.ToLower(clean), strings.ToLower(filepath.Clean(instDir))+string(filepath.Separator)) {
+				continue
+			}
+			if usedDirs[strings.ToLower(clean)] {
+				skippedPaths = append(skippedPaths, clean+"（仍被其他实例使用）")
+				continue
+			}
+			if ok, reason := isSafeDeleteTarget(clean, s.DataDir); !ok {
+				skippedPaths = append(skippedPaths, clean+"（"+reason+"）")
+				continue
+			}
+			if err := os.RemoveAll(clean); err != nil {
+				skippedPaths = append(skippedPaths, clean+"（删除失败: "+err.Error()+"）")
+			} else {
+				deletedPaths = append(deletedPaths, clean)
+			}
+		}
+	}
+
+	if err := os.RemoveAll(instDir); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	deletedPaths = append(deletedPaths, instDir)
+	if deleteBackups {
+		_ = os.RemoveAll(bakRoot)
+		deletedPaths = append(deletedPaths, bakRoot)
+	}
+	if err := s.Store.DeleteInstance(id); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	s.rtMu.Lock()
+	delete(s.runtimes, id)
+	s.rtMu.Unlock()
+	s.installMu.Lock()
+	delete(s.installMsg, id)
+	s.installMu.Unlock()
+	s.workshopMu.Lock()
+	delete(s.workshopMsg, id)
+	s.workshopMu.Unlock()
+
+	params := "delete_backups=" + boolStr(deleteBackups) + " delete_server_files=" + boolStr(deleteServerFiles)
+	if len(deletedPaths) > 0 {
+		params += " deleted=" + strings.Join(deletedPaths, ",")
+	}
+	if len(skippedPaths) > 0 {
+		params += " skipped=" + strings.Join(skippedPaths, ",")
+	}
+	_ = s.Store.AppendAudit(db.AuditEntry{
+		Actor: sess.Username, Role: sess.Role, Action: "delete_instance",
+		Target: id, ParamsSummary: params, Result: "ok",
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":  "deleted",
+		"id":      id,
+		"deleted": deletedPaths,
+		"skipped": skippedPaths,
+	})
+}
+
+func boolStr(v bool) string {
+	if v {
+		return "true"
+	}
+	return "false"
 }
 
 func (s *Server) handleUpdateInstance(w http.ResponseWriter, r *http.Request, sess auth.Session) {

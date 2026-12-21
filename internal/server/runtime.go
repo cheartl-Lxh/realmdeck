@@ -210,7 +210,14 @@ func (s *Server) startInstance(ctx context.Context, id string, fromCrash bool) (
 		stopTimeout = s.StopTimeout
 	}
 
+	useStdin := ad != nil && ad.Spec().Console.Method == "stdin"
+	logPath := ""
+	if useStdin {
+		logPath = filepath.Join(instDir, "logs", "console.log")
+	}
 	mgr := runner.New(s.DataDir, s.minFree(), stopTimeout, runner.Hooks{
+		EnableStdin: useStdin,
+		LogPath:     logPath,
 		PreStart: func(_ context.Context) error {
 			return s.preStartCheck(id, ad, inst, instDir, saveRoot)
 		},

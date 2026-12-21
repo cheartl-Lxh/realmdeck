@@ -44,23 +44,42 @@ type Server struct {
 	installMu                         sync.Mutex
 	installActive                     map[string]bool
 	installMsg                        map[string]string
+	workshopMu                        sync.Mutex
+	workshopActive                    map[string]bool
+	workshopMsg                       map[string]string
+	workshopLive                      map[string]*workshopLiveState
 }
 
 func New(dataDir, bindAddr, version string, store *db.Store, adapters ...adapter.Adapter) *Server {
-	reg := make(map[string]adapter.Adapter, len(adapters))
-	for _, a := range adapters {
-		if a != nil {
-			reg[a.Spec().ID] = a
-		}
-	}
-	return &Server{
+	s := &Server{
 		DataDir:  dataDir,
 		BindAddr: bindAddr,
 		Version:  version,
 		Store:    store,
 		Auth:     auth.NewManager(24 * time.Hour),
-		Adapters: reg,
+		Adapters: make(map[string]adapter.Adapter, len(adapters)),
 	}
+	for _, a := range adapters {
+		if a == nil {
+			continue
+		}
+		s.Adapters[a.Spec().ID] = a
+		if sw, ok := a.(adapter.StdinAware); ok {
+			sw.SetConsoleLookup(s.consoleSink)
+		}
+	}
+	return s
+}
+
+func (s *Server) consoleSink(instID string) adapter.ConsoleSink {
+	rt := s.getRuntime(instID)
+	rt.mu.Lock()
+	mgr := rt.mgr
+	rt.mu.Unlock()
+	if mgr == nil {
+		return nil
+	}
+	return mgr
 }
 
 func (s *Server) Handler() http.Handler {
@@ -71,12 +90,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/auth/me", s.requireAuth(s.handleMe))
 	mux.HandleFunc("GET /api/status", s.requireAuth(s.handleStatus))
 	mux.HandleFunc("GET /api/space", s.requireAuth(s.handleSpace))
+	mux.HandleFunc("GET /api/settings/steam", s.requireAuth(s.handleGetSteamSettings))
+	mux.HandleFunc("PUT /api/settings/steam", s.requireAuth(s.handleSaveSteamSettings))
+	mux.HandleFunc("GET /api/fs/dirs", s.requireAuth(s.handleListDirs))
+	mux.HandleFunc("POST /api/fs/mkdir", s.requireAuth(s.handleMkdir))
 	mux.HandleFunc("GET /api/adapters", s.requireAuth(s.handleAdapters))
 	mux.HandleFunc("GET /api/adapters/{id}/versions", s.requireAuth(s.handleAdapterVersions))
 	mux.HandleFunc("GET /api/instances", s.requireAuth(s.handleListInstances))
 	mux.HandleFunc("POST /api/instances", s.requireAuth(s.handleCreateInstance))
 	mux.HandleFunc("GET /api/instances/{id}", s.requireAuth(s.handleGetInstance))
 	mux.HandleFunc("PUT /api/instances/{id}", s.requireAuth(s.handleUpdateInstance))
+	mux.HandleFunc("DELETE /api/instances/{id}", s.requireAuth(s.handleDeleteInstance))
 	mux.HandleFunc("GET /api/instances/{id}/install", s.requireAuth(s.handleInstallStatus))
 	mux.HandleFunc("POST /api/instances/{id}/install", s.requireAuth(s.handleStartInstall))
 	mux.HandleFunc("GET /api/instances/{id}/settings", s.requireAuth(s.handleGetSettings))
@@ -88,15 +112,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/instances/{id}/stop", s.requireAuth(s.handleStopInstance))
 	mux.HandleFunc("POST /api/instances/{id}/restart", s.requireAuth(s.handleRestartInstance))
 	mux.HandleFunc("GET /api/instances/{id}/runtime", s.requireAuth(s.handleRuntimeStatus))
+	mux.HandleFunc("GET /api/instances/{id}/logs", s.requireAuth(s.handleInstanceLogs))
 	mux.HandleFunc("GET /api/instances/{id}/events", s.requireAuth(s.handleListEvents))
 	mux.HandleFunc("GET /api/events", s.requireAuth(s.handleListEvents))
 	mux.HandleFunc("GET /api/instances/{id}/commands", s.requireAuth(s.handleListCommands))
 	mux.HandleFunc("POST /api/instances/{id}/commands/exec", s.requireAuth(s.handleExecCommand))
 	mux.HandleFunc("GET /api/instances/{id}/mods", s.requireAuth(s.handleListMods))
 	mux.HandleFunc("POST /api/instances/{id}/mods/upload", s.requireAuth(s.handleUploadMod))
+	mux.HandleFunc("POST /api/instances/{id}/mods/workshop/resolve", s.requireAuth(s.handleWorkshopResolve))
+	mux.HandleFunc("GET /api/instances/{id}/mods/workshop/rankings", s.requireAuth(s.handleWorkshopRankings))
+	mux.HandleFunc("POST /api/instances/{id}/mods/workshop/install", s.requireAuth(s.handleWorkshopInstall))
+	mux.HandleFunc("GET /api/instances/{id}/mods/workshop/status", s.requireAuth(s.handleWorkshopStatus))
 	mux.HandleFunc("POST /api/instances/{id}/mods/{folder}/toggle", s.requireAuth(s.handleToggleMod))
 	mux.HandleFunc("DELETE /api/instances/{id}/mods/{folder}", s.requireAuth(s.handleDeleteMod))
 	mux.HandleFunc("GET /api/instances/{id}/mods/manifest", s.requireAuth(s.handleModManifest))
+	mux.HandleFunc("POST /api/instances/{id}/minecraft/modpack", s.requireAuth(s.handleImportModpack))
 	mux.HandleFunc("POST /api/instances/{id}/items/refresh", s.requireAuth(s.handleRefreshItems))
 	mux.HandleFunc("GET /api/instances/{id}/items", s.requireAuth(s.handleSearchItems))
 	mux.HandleFunc("GET /api/instances/{id}/items/icon/{filename}", s.requireAuth(s.handleItemIcon))
@@ -282,7 +312,11 @@ func (s *Server) handleCreateInstance(w http.ResponseWriter, r *http.Request, se
 		return
 	}
 	if req.Version == "" {
-		req.Version = "public"
+		if vers := ad.Spec().Setup.Versions; len(vers) > 0 && vers[0].ID != "" {
+			req.Version = vers[0].ID
+		} else {
+			req.Version = "public"
+		}
 	}
 	if req.DisplayName == "" {
 		req.DisplayName = req.ID
