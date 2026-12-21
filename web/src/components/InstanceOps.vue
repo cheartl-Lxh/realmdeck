@@ -467,7 +467,7 @@ async function viewInventory(player: OnlinePlayer) {
 
   <section v-else-if="tab === 'commands'" class="card">
     <h2>指令模板执行（{{ instanceId }}）</h2>
-    <p class="muted">所有指令均通过适配器控制台通道执行，执行前需二次确认，并记录至审计日志。</p>
+    <p class="section-desc">所有指令均通过适配器控制台通道执行，执行前需二次确认，并记录至审计日志。</p>
     <form aria-label="指令模板表单" @submit.prevent="openCmdConfirm">
       <div class="field">
         <label for="cmd-select">选择指令模板</label>
@@ -497,7 +497,7 @@ async function viewInventory(player: OnlinePlayer) {
     <dialog ref="cmdDialog" aria-labelledby="cmd-confirm-title" @close="onCmdDialogClose">
       <h1 id="cmd-confirm-title">确认执行指令？</h1>
       <p class="muted">将在实例 <strong>{{ instanceId }}</strong> 执行模板 <code>{{ selectedCmd?.id }}</code>，此操作将写入审计日志。</p>
-      <form method="dialog" class="row">
+      <form method="dialog" class="row" style="justify-content: flex-end">
         <button value="cancel" autofocus>取消</button>
         <button value="confirm" class="danger">确认执行</button>
       </form>
@@ -505,9 +505,9 @@ async function viewInventory(player: OnlinePlayer) {
   </section>
 
   <section v-else-if="tab === 'mods'">
-    <div class="card" style="margin-bottom: 1rem">
+    <div class="card" style="margin-bottom: 1.25rem">
       <h2>{{ features?.mods_label || '模组管理' }}与安全校验（{{ instanceId }}）</h2>
-      <p class="muted">自动拦截路径穿越、符号链接、压缩炸弹与非白名单扩展名；无 <code>ModInfo.xml</code> 的配置覆盖目录不会被误删。</p>
+      <p class="section-desc">自动拦截路径穿越、符号链接、压缩炸弹与非白名单扩展名；无 <code>ModInfo.xml</code> 的配置覆盖目录不会被误删。</p>
       <form class="row" @submit.prevent="onUploadMod">
         <label for="mod-zip-input" style="margin: 0">
           <span class="visually-hidden">选择模组 zip 包</span>
@@ -516,44 +516,55 @@ async function viewInventory(player: OnlinePlayer) {
         <button type="submit" class="primary">校验并安装</button>
         <button type="button" @click="onExportManifest">导出客户端清单</button>
       </form>
-      <label class="muted" style="display: inline-flex; align-items: center; gap: 0.4rem; margin-top: 0.5rem">
-        <input v-model="skipDisallowed" type="checkbox" style="width: auto" />
+      <label class="muted" style="display: inline-flex; flex-direction: row; align-items: center; gap: 0.45rem; margin-top: 0.65rem">
+        <input v-model="skipDisallowed" type="checkbox" style="width: auto; min-block-size: auto" />
         跳过整合包内非白名单附属文件（如源码/备份/.exe，仍严格拦截路径穿越/软链/压缩炸弹）
       </label>
     </div>
 
     <p v-for="w in modWarnings" :key="w" class="banner">{{ w }}</p>
-    <pre v-if="manifestJson" class="console-out" style="margin-bottom: 1rem">{{ manifestJson }}</pre>
+    <pre v-if="manifestJson" class="console-out" style="margin-bottom: 1.25rem">{{ manifestJson }}</pre>
 
-    <div tabindex="0" role="region" aria-labelledby="mods-caption" class="table-wrapper">
-      <table>
-        <caption id="mods-caption">模组列表（禁用将移至 mods_disabled/）</caption>
-        <thead>
-          <tr><th>目录</th><th>名称 / 版本</th><th>状态</th><th>特征与提醒</th><th>操作</th></tr>
-        </thead>
-        <tbody>
-          <tr v-if="mods.length === 0"><td colspan="5" class="muted">暂无已安装模组。</td></tr>
-          <tr v-for="m in mods" :key="`${m.enabled}-${m.folder}`">
-            <th>{{ m.folder }}</th>
-            <td data-label="名称">{{ m.name }} <span class="muted">{{ m.version || '-' }}</span></td>
-            <td data-label="状态"><span class="pill">{{ m.enabled ? '已启用' : '已禁用' }}</span></td>
-            <td data-label="提醒">
-              <span v-if="!m.has_mod_info" class="pill">无 ModInfo.xml（保留）</span>
-              <span v-if="m.has_dll" class="pill">含 DLL</span>
-              <span v-if="m.warnings?.filter((w) => !w.startsWith('missing ModInfo.xml')).length" class="muted">
-                {{ m.warnings.filter((w) => !w.startsWith('missing ModInfo.xml')).join('；') }}
-              </span>
-            </td>
-            <td data-label="操作" class="row">
-              <button type="button" @click="onToggleMod(m)">{{ m.enabled ? '禁用' : '启用' }}</button>
-              <button type="button" class="danger" @click="askDeleteMod(m.folder)">删除</button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <div class="card card-flush">
+      <div class="card-head">
+        <h2>已安装{{ features?.mods_label === '插件管理' ? '插件' : '模组' }}（{{ mods.length }}）</h2>
+        <span class="muted">禁用将移至 <code>mods_disabled/</code></span>
+      </div>
+      <div tabindex="0" role="region" aria-labelledby="mods-caption" class="table-wrapper">
+        <table>
+          <caption id="mods-caption" class="visually-hidden">模组列表</caption>
+          <thead>
+            <tr><th>目录</th><th>名称 / 版本</th><th>状态</th><th>特征与提醒</th><th>操作</th></tr>
+          </thead>
+          <tbody>
+            <tr v-if="mods.length === 0"><td colspan="5" class="muted">暂无已安装模组。</td></tr>
+            <tr v-for="m in mods" :key="`${m.enabled}-${m.folder}`">
+              <th>{{ m.folder }}</th>
+              <td data-label="名称">{{ m.name }} <span class="muted">{{ m.version || '-' }}</span></td>
+              <td data-label="状态">
+                <span class="pill">
+                  <span class="status-dot" :data-state="m.enabled ? 'running' : 'stopped'" aria-hidden="true"></span>
+                  {{ m.enabled ? '已启用' : '已禁用' }}
+                </span>
+              </td>
+              <td data-label="提醒">
+                <span v-if="!m.has_mod_info" class="pill">无 ModInfo.xml</span>
+                <span v-if="m.has_dll" class="pill">含 DLL</span>
+                <span v-if="m.warnings?.filter((w) => !w.startsWith('missing ModInfo.xml')).length" class="muted">
+                  {{ m.warnings.filter((w) => !w.startsWith('missing ModInfo.xml')).join('；') }}
+                </span>
+              </td>
+              <td data-label="操作" class="row">
+                <button type="button" @click="onToggleMod(m)">{{ m.enabled ? '禁用' : '启用' }}</button>
+                <button type="button" class="danger" @click="askDeleteMod(m.folder)">删除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
-    <div v-if="modEvents.length" class="card" style="margin-top: 1rem">
+    <div v-if="modEvents.length" class="card" style="margin-top: 1.25rem">
       <h3>日志模组健康告警</h3>
       <ul class="event-list">
         <li v-for="ev in modEvents" :key="ev.id"><code>{{ ev.event_type }}</code> {{ ev.message }}</li>
@@ -563,7 +574,7 @@ async function viewInventory(player: OnlinePlayer) {
     <dialog ref="delModDialog" aria-labelledby="del-mod-title" @close="onDelModClose">
       <h1 id="del-mod-title">确认删除模组？</h1>
       <p class="muted">将永久移除模组目录 <code>{{ pendingDelMod }}</code>。</p>
-      <form method="dialog" class="row">
+      <form method="dialog" class="row" style="justify-content: flex-end">
         <button value="cancel" autofocus>取消</button>
         <button value="confirm" class="danger">确认删除</button>
       </form>
@@ -571,33 +582,38 @@ async function viewInventory(player: OnlinePlayer) {
   </section>
 
   <section v-else-if="tab === 'items'">
-    <div class="card" style="margin-bottom: 1rem">
-      <h2>物品目录与刷取（{{ instanceId }}）</h2>
-      <div class="row" style="margin-bottom: 0.75rem">
-        <search>
-          <form class="row" @submit.prevent="searchItems">
-            <label for="item-q" class="visually-hidden">搜索物品名称或 ID</label>
-            <input
-              id="item-q"
-              v-model="itemQuery"
-              type="search"
-              name="q"
-              placeholder="输入中文名或物品 ID…"
-              autocorrect="off"
-              autocapitalize="none"
-              spellcheck="false"
-            />
-            <label for="item-source" class="visually-hidden">按来源筛选</label>
-            <select id="item-source" v-model="itemSource" @change="searchItems">
-              <option value="">全部来源（原版 + 模组）</option>
-              <option v-for="src in itemSources" :key="src" :value="src">{{ src === 'vanilla' ? '原版 (vanilla)' : src }}</option>
-            </select>
-            <button type="submit" class="primary">搜索</button>
-          </form>
-        </search>
+    <div class="card" style="margin-bottom: 1.25rem">
+      <div class="row" style="justify-content: space-between; margin-bottom: 0.75rem">
+        <div>
+          <h2>物品目录与刷取（{{ instanceId }}）</h2>
+          <div class="muted">索引游戏原版与已启用模组全部物品，选中目标玩家与参数后一键发放</div>
+        </div>
         <button type="button" @click="refreshItems">刷新目录索引</button>
       </div>
-      <div class="row">
+      <search>
+        <form class="row" @submit.prevent="searchItems">
+          <label for="item-q" class="visually-hidden">搜索物品名称或 ID</label>
+          <input
+            id="item-q"
+            v-model="itemQuery"
+            type="search"
+            name="q"
+            placeholder="输入中文名或物品 ID…"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            style="min-width: 240px; flex: 1"
+          />
+          <label for="item-source" class="visually-hidden">按来源筛选</label>
+          <select id="item-source" v-model="itemSource" @change="searchItems">
+            <option value="">全部来源（原版 + 模组）</option>
+            <option v-for="src in itemSources" :key="src" :value="src">{{ src === 'vanilla' ? '原版 (vanilla)' : src }}</option>
+          </select>
+          <button type="submit" class="primary">搜索物品</button>
+        </form>
+      </search>
+
+      <div class="section-split row">
         <label for="give-player-sel" class="inline-field">目标玩家
           <select id="give-player-sel" :value="customItemPlayer ? '__custom__' : itemPlayer" @change="onItemPlayerSelect">
             <option value="">-- 选择在线玩家 --</option>
@@ -612,14 +628,14 @@ async function viewInventory(player: OnlinePlayer) {
           placeholder="玩家名或 ID"
           autocorrect="off"
           autocapitalize="none"
-          style="width: 160px"
+          style="width: 165px"
         />
-        <button v-if="features?.players !== false" type="button" @click="loadOnlinePlayersForItems">刷新在线玩家</button>
+        <button v-if="features?.players !== false" type="button" class="ghost" @click="loadOnlinePlayersForItems">刷新在线玩家</button>
         <label for="give-count" class="inline-field">数量
-          <input id="give-count" v-model="itemCount" type="text" inputmode="numeric" style="width: 72px" />
+          <input id="give-count" v-model="itemCount" type="text" inputmode="numeric" style="width: 76px" />
         </label>
         <label v-if="features?.item_quality" for="give-quality" class="inline-field" :title="features?.item_quality_hint || ''">品质
-          <select id="give-quality" v-model="itemQuality" style="width: 112px">
+          <select id="give-quality" v-model="itemQuality" style="width: 118px">
             <option value="">默认</option>
             <option value="1">1 (粗糙)</option>
             <option value="2">2 (普通)</option>
@@ -632,26 +648,32 @@ async function viewInventory(player: OnlinePlayer) {
       </div>
     </div>
 
-    <div tabindex="0" role="region" aria-labelledby="items-caption" class="table-wrapper">
-      <table>
-        <caption id="items-caption">物品检索结果（当前匹配 {{ itemTotal }} 项，展示前 {{ items.length }} 条）</caption>
-        <thead>
-          <tr><th>图标</th><th>物品 ID</th><th>显示名称</th><th>来源</th><th>操作</th></tr>
-        </thead>
-        <tbody>
-          <tr v-if="items.length === 0"><td colspan="5" class="muted">暂无匹配物品，可先点击“刷新目录索引”。</td></tr>
-          <tr v-for="it in items" :key="it.item_id">
-            <td data-label="图标">
-              <img v-if="iconUrl(it.icon_path)" :src="iconUrl(it.icon_path)!" :alt="it.display_name" width="28" height="28" class="item-icon" />
-              <span v-else class="muted">-</span>
-            </td>
-            <th>{{ it.item_id }}</th>
-            <td data-label="名称">{{ it.display_name }}</td>
-            <td data-label="来源"><span class="pill">{{ it.mod_source === 'vanilla' ? '原版' : it.mod_source }}</span></td>
-            <td data-label="操作"><button type="button" :disabled="!itemPlayer.trim()" @click="askGiveItem(it)">刷取</button></td>
-          </tr>
-        </tbody>
-      </table>
+    <div class="card card-flush">
+      <div class="card-head">
+        <h2>检索结果（共 {{ itemTotal }} 项）</h2>
+        <span class="muted">展示前 {{ items.length }} 条</span>
+      </div>
+      <div tabindex="0" role="region" aria-labelledby="items-caption" class="table-wrapper">
+        <table>
+          <caption id="items-caption" class="visually-hidden">物品检索结果</caption>
+          <thead>
+            <tr><th>图标</th><th>物品 ID</th><th>显示名称</th><th>来源</th><th>操作</th></tr>
+          </thead>
+          <tbody>
+            <tr v-if="items.length === 0"><td colspan="5" class="muted">暂无匹配物品，可先点击右上角「刷新目录索引」。</td></tr>
+            <tr v-for="it in items" :key="it.item_id">
+              <td data-label="图标">
+                <img v-if="iconUrl(it.icon_path)" :src="iconUrl(it.icon_path)!" :alt="it.display_name" width="28" height="28" class="item-icon" />
+                <span v-else class="muted">-</span>
+              </td>
+              <th>{{ it.item_id }}</th>
+              <td data-label="名称">{{ it.display_name }}</td>
+              <td data-label="来源"><span class="pill">{{ it.mod_source === 'vanilla' ? '原版' : it.mod_source }}</span></td>
+              <td data-label="操作"><button type="button" :disabled="!itemPlayer.trim()" @click="askGiveItem(it)">刷取</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
     <dialog ref="giveDialog" aria-labelledby="give-title" @close="onGiveClose">
@@ -661,7 +683,7 @@ async function viewInventory(player: OnlinePlayer) {
         <strong>{{ pendingGiveItem?.display_name || pendingGiveItem?.item_id }}</strong>
         (<code>{{ pendingGiveItem?.item_id }}</code>) × {{ itemCount || '1' }}<template v-if="features?.item_quality && itemQuality">（品质 {{ itemQuality }}）</template>。
       </p>
-      <form method="dialog" class="row">
+      <form method="dialog" class="row" style="justify-content: flex-end">
         <button value="cancel" autofocus>取消</button>
         <button value="confirm" class="primary">确认发放</button>
       </form>
@@ -669,31 +691,32 @@ async function viewInventory(player: OnlinePlayer) {
   </section>
 
   <section v-else-if="tab === 'players'">
-    <div v-if="playersData" class="card" style="margin-bottom: 1rem">
-      <h2>玩家管理与能力探测（{{ instanceId }}）</h2>
-      <p v-if="playersData.serverkit?.note" class="banner">{{ playersData.serverkit.note }}</p>
-
-      <div v-if="playersData.serverkit?.setup_supported" class="subpanel" style="margin-bottom: 0.85rem">
-        <div class="row" style="justify-content: space-between; margin-bottom: 0.5rem">
-          <strong>ServerKit 玩家背包扩展（内置安装与配置）</strong>
-          <div class="row">
-            <span class="pill">{{ playersData.serverkit.harmony_installed ? '✔ 0_TFP_Harmony 已就绪' : '⏳ 缺 0_TFP_Harmony（服务端自带）' }}</span>
-            <span class="pill">{{ playersData.serverkit.serverkit_installed ? '✔ ServerKit 已安装' : '⏳ 未安装 ServerKit' }}</span>
-            <span class="pill">{{ playersData.serverkit.inventory_available ? '✔ 背包接口可用' : '○ 待就绪' }}</span>
-          </div>
+    <div v-if="playersData" class="card" style="margin-bottom: 1.25rem">
+      <div class="row" style="justify-content: space-between; margin-bottom: 0.5rem">
+        <div>
+          <h2>玩家管理与能力探测（{{ instanceId }}）</h2>
+          <div class="muted">{{ playersData.serverkit?.note || '实时在线玩家管理' }}</div>
         </div>
+        <div v-if="playersData.serverkit?.setup_supported" class="row">
+          <span class="pill">{{ playersData.serverkit.harmony_installed ? '✔ 0_TFP_Harmony 已就绪' : '⏳ 缺 0_TFP_Harmony' }}</span>
+          <span class="pill">{{ playersData.serverkit.serverkit_installed ? '✔ ServerKit 已安装' : '⏳ 未安装 ServerKit' }}</span>
+          <span class="pill">{{ playersData.serverkit.inventory_available ? '✔ 背包接口可用' : '○ 待配置' }}</span>
+        </div>
+      </div>
+
+      <div v-if="playersData.serverkit?.setup_supported" class="section-split">
         <form class="row" @submit.prevent="setupServerKit(false)">
           <label for="sk-url" class="inline-field">ServerKit 地址
-            <input id="sk-url" v-model="skUrl" placeholder="http://127.0.0.1:8888" style="min-width: 220px" />
+            <input id="sk-url" v-model="skUrl" placeholder="http://127.0.0.1:8888" style="min-width: 230px" />
           </label>
           <button type="button" class="primary" :disabled="skBusy" @click="setupServerKit(true)">
             {{ skBusy ? '正在安装配置…' : '一键安装 ServerKit 并保存' }}
           </button>
           <button type="submit" :disabled="skBusy">仅保存 serverkit_url</button>
         </form>
-        <details style="margin-top: 0.5rem">
-          <summary class="muted" style="cursor: pointer">高级选项：指定 ServerKit 版本 / 凭据（留空自动读取 appsettings.json）</summary>
-          <div class="field-grid" style="margin-top: 0.5rem">
+        <details style="margin-top: 0.65rem">
+          <summary class="muted" style="cursor: pointer">高级选项：指定 ServerKit Release / OAuth 凭据（留空自动读取 appsettings.json）</summary>
+          <div class="field-grid" style="margin-top: 0.65rem">
             <div class="field">
               <label for="sk-ver">Release Tag（留空自动取最新稳定版）</label>
               <input id="sk-ver" v-model="skVersion" placeholder="如 v10.53 或 Pro3.2" />
@@ -710,46 +733,57 @@ async function viewInventory(player: OnlinePlayer) {
         </details>
       </div>
 
-      <p v-if="playersData.online_error" class="muted">在线列表暂不可用（{{ playersData.online_error }}）；离线直写策略：<code>{{ playersData.offline_write_policy }}</code>。</p>
-      <div class="field" style="max-width: 360px; margin-bottom: 0">
-        <label for="player-reason">操作原因（踢出/封禁可选）</label>
-        <input id="player-reason" v-model="playerReason" placeholder="例如：违规或维护" />
+      <div class="section-split row" style="justify-content: space-between">
+        <label for="player-reason" class="inline-field">操作原因（踢出 / 封禁可选）
+          <input id="player-reason" v-model="playerReason" placeholder="例如：违规或维护" style="min-width: 220px" />
+        </label>
+        <span v-if="playersData.online_error" class="muted">
+          在线列表暂不可用（{{ playersData.online_error }}）· 离线策略 <code>{{ playersData.offline_write_policy }}</code>
+        </span>
       </div>
     </div>
 
-    <div v-if="playersData" tabindex="0" role="region" aria-labelledby="players-caption" class="table-wrapper">
-      <table>
-        <caption id="players-caption">在线玩家列表（由适配器实时获取）</caption>
-        <thead>
-          <tr><th>ID</th><th>玩家名</th><th>状态 / 分组</th><th>坐标</th><th>延迟</th><th>操作</th></tr>
-        </thead>
-        <tbody>
-          <tr v-if="playersData.online.length === 0"><td colspan="6" class="muted">当前无在线玩家。</td></tr>
-          <tr v-for="p in playersData.online" :key="p.id">
-            <th>{{ p.id }}</th>
-            <td data-label="玩家名">{{ p.name }}</td>
-            <td data-label="状态">
-              <span v-if="p.group" class="pill">{{ p.group }}</span>
-              <span v-else>HP {{ p.health ?? '-' }} / Lv {{ p.level ?? '-' }}</span>
-            </td>
-            <td data-label="坐标"><code>{{ p.pos || '-' }}</code></td>
-            <td data-label="延迟">{{ p.ping ?? '-' }} ms</td>
-            <td data-label="操作" class="row">
-              <button v-if="features?.item_catalog !== false && playersData.capabilities.actions.give_item" type="button" class="primary" @click="emit('giveToPlayer', p.id)">刷取物品</button>
-              <button v-if="playersData.serverkit?.inventory_available" type="button" @click="viewInventory(p)">背包</button>
-              <button v-if="playersData.capabilities.actions.kick" type="button" class="danger" @click="askPlayerAction('kick', p.id)">踢出</button>
-              <button v-if="playersData.capabilities.actions.mute" type="button" @click="askPlayerAction('mute', p.id)">禁言</button>
-              <button v-if="playersData.capabilities.actions.ban" type="button" class="danger" @click="askPlayerAction('ban', p.id)">封禁</button>
-              <button v-if="playersData.capabilities.actions.whitelist" type="button" @click="askPlayerAction('whitelist', p.id)">白名单</button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <div v-if="playersData" class="card card-flush">
+      <div class="card-head">
+        <h2>在线玩家（{{ playersData.online.length }}）</h2>
+        <span class="muted">由游戏适配器实时读取</span>
+      </div>
+      <div tabindex="0" role="region" aria-labelledby="players-caption" class="table-wrapper">
+        <table>
+          <caption id="players-caption" class="visually-hidden">在线玩家列表</caption>
+          <thead>
+            <tr><th>ID</th><th>玩家名</th><th>状态 / 分组</th><th>坐标</th><th>延迟</th><th>操作</th></tr>
+          </thead>
+          <tbody>
+            <tr v-if="playersData.online.length === 0"><td colspan="6" class="muted">当前无在线玩家。</td></tr>
+            <tr v-for="p in playersData.online" :key="p.id">
+              <th>{{ p.id }}</th>
+              <td data-label="玩家名">{{ p.name }}</td>
+              <td data-label="状态">
+                <span v-if="p.group" class="pill">{{ p.group }}</span>
+                <span v-else>HP {{ p.health ?? '-' }} / Lv {{ p.level ?? '-' }}</span>
+              </td>
+              <td data-label="坐标"><code>{{ p.pos || '-' }}</code></td>
+              <td data-label="延迟">{{ p.ping ?? '-' }} ms</td>
+              <td data-label="操作" class="row">
+                <button v-if="features?.item_catalog !== false && playersData.capabilities.actions.give_item" type="button" class="primary" @click="emit('giveToPlayer', p.id)">刷取物品</button>
+                <button v-if="playersData.serverkit?.inventory_available" type="button" @click="viewInventory(p)">背包</button>
+                <div class="btn-group">
+                  <button v-if="playersData.capabilities.actions.kick" type="button" class="danger" @click="askPlayerAction('kick', p.id)">踢出</button>
+                  <button v-if="playersData.capabilities.actions.mute" type="button" @click="askPlayerAction('mute', p.id)">禁言</button>
+                  <button v-if="playersData.capabilities.actions.ban" type="button" class="danger" @click="askPlayerAction('ban', p.id)">封禁</button>
+                  <button v-if="playersData.capabilities.actions.whitelist" type="button" @click="askPlayerAction('whitelist', p.id)">白名单</button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
-    <div v-if="inventoryData" class="card" style="margin-top: 1rem">
-      <div class="row" style="justify-content: space-between; margin-bottom: 0.75rem">
-        <h3 style="margin: 0">玩家背包详情（{{ inventoryData.player_id || '-' }}）</h3>
+    <div v-if="inventoryData" class="card" style="margin-top: 1.25rem">
+      <div class="row" style="justify-content: space-between; margin-bottom: 0.85rem">
+        <h3>玩家背包详情（{{ inventoryData.player_id || '-' }}）</h3>
         <button type="button" @click="inventoryData = null; inventoryRaw = ''">关闭</button>
       </div>
       <div class="inv-grid">
@@ -757,8 +791,8 @@ async function viewInventory(player: OnlinePlayer) {
           { key: 'belt', title: '腰带 (Belt)', items: inventoryData.belt || [] },
           { key: 'bag', title: '背包 (Bag)', items: inventoryData.bag || [] },
           { key: 'equipment', title: '装备 (Equipment)', items: inventoryData.equipment || [] },
-        ]" :key="zone.key" class="subpanel">
-          <h4 style="margin: 0 0 0.5rem">{{ zone.title }}（{{ zone.items.length }}）</h4>
+        ]" :key="zone.key" class="inv-zone">
+          <h4>{{ zone.title }}（{{ zone.items.length }}）</h4>
           <p v-if="zone.items.length === 0" class="muted" style="margin: 0">空</p>
           <ul v-else class="inv-list">
             <li v-for="(it, idx) in zone.items" :key="`${zone.key}-${idx}-${it.item_id}`">
@@ -771,7 +805,7 @@ async function viewInventory(player: OnlinePlayer) {
           </ul>
         </div>
       </div>
-      <details v-if="inventoryRaw" style="margin-top: 0.75rem">
+      <details v-if="inventoryRaw" style="margin-top: 0.85rem">
         <summary class="muted" style="cursor: pointer">查看原始 JSON</summary>
         <pre class="console-out">{{ inventoryRaw }}</pre>
       </details>
@@ -780,7 +814,7 @@ async function viewInventory(player: OnlinePlayer) {
     <dialog ref="actionDialog" aria-labelledby="pa-title" @close="onPlayerActionClose">
       <h1 id="pa-title">确认玩家操作？</h1>
       <p class="muted">将对玩家 <code>{{ pendingAction?.player }}</code> 执行 <strong>{{ pendingAction?.action }}</strong>，并写入审计日志。</p>
-      <form method="dialog" class="row">
+      <form method="dialog" class="row" style="justify-content: flex-end">
         <button value="cancel" autofocus>取消</button>
         <button value="confirm" class="danger">确认执行</button>
       </form>
