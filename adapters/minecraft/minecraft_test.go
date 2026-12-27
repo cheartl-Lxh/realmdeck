@@ -77,8 +77,8 @@ func TestParseListAndLogWatcher(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(srvDir, "logs", "latest.log"), []byte("[12:00:01 INFO]: Done (4.21s)! For help, type \"help\"\n"), 0o640)
 	w := NewLogWatcher(srvDir)
 	evs := w.Poll(time.Now())
-	if len(evs) != 1 || evs[0].EventType != EventGameReady {
-		t.Fatalf("expected game_ready event, got %+v", evs)
+	if len(evs) != 1 || evs[0].EventType != EventGameReady || !evs[0].GameReady {
+		t.Fatalf("expected game_ready event with GameReady=true, got %+v", evs)
 	}
 }
 

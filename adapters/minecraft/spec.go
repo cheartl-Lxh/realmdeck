@@ -139,7 +139,7 @@ func (a *Adapter) Spec() adapter.Spec {
 						{Value: "true", Label: "开启"},
 					},
 				},
-				{Key: "memory_threshold_mb", Label: "内存上限 / 告警阈值 (MB)", Type: "number", Default: "4096", Help: "作为 JVM -Xmx 参数与守护告警阈值"},
+				{Key: "memory_threshold_mb", Label: "守护内存阈值 (MB)", Type: "number", Default: "4096", Help: "JVM -Xmx 堆上限约为该值的 75%（预留约 25% 给元空间与原生缓冲，防止健康进程误触发守护重启）"},
 				{
 					Key: "eula_accepted", Label: "Minecraft EULA 协议确认", Type: "select", Default: "false", Required: true,
 					Options: []adapter.FieldOption{

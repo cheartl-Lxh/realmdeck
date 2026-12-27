@@ -214,9 +214,13 @@ func (s *Server) handleImportModpack(w http.ResponseWriter, r *http.Request, ses
 		next.Version = report.MCVersionDetected
 		updated = true
 	}
-	if report.RecommendedMemoryMB > next.Guard.MemoryThresholdMB {
-		next.Guard.MemoryThresholdMB = report.RecommendedMemoryMB
-		updated = true
+	if report.RecommendedMemoryMB > 0 {
+		// Leave ~33% RSS headroom above the pack's -Xmx heap so guard matches the actual JVM heap.
+		guardTarget := (report.RecommendedMemoryMB*4 + 2) / 3
+		if guardTarget > next.Guard.MemoryThresholdMB {
+			next.Guard.MemoryThresholdMB = guardTarget
+			updated = true
+		}
 	}
 	if updated {
 		if _, sErr := config.SaveInstance(yamlPath, &next); sErr == nil {

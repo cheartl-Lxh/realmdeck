@@ -408,13 +408,13 @@ async function sendQuickConsoleCmd() {
   try {
     const r = await api<{ command: string; output: string }>(`/api/instances/${props.instanceId}/commands/exec`, {
       method: 'POST',
-      body: JSON.stringify({ raw: cmd }),
+      body: JSON.stringify({ raw: cmd, confirm: true }),
     })
     logCmdOut.value = r.output || `已发送：${r.command}`
     logCmd.value = ''
     setTimeout(() => void refreshLogs(), 300)
   } catch (e) {
-    emit('error', (e as Error).message)
+    emit('error', `发送指令失败：${(e as Error).message}`)
   }
 }
 

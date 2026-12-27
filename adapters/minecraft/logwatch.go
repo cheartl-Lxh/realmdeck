@@ -50,7 +50,7 @@ func (w *LogWatcher) Poll(_ time.Time) []adapter.RuntimeEvent {
 			continue
 		}
 		if strings.Contains(line, "Done (") {
-			events = append(events, adapter.RuntimeEvent{EventType: EventGameReady, Message: line, Result: "ok"})
+			events = append(events, adapter.RuntimeEvent{EventType: EventGameReady, Message: line, Result: "ok", GameReady: true})
 		} else if strings.Contains(line, "Saved the game") {
 			events = append(events, adapter.RuntimeEvent{EventType: EventWorldSaved, Message: line, Result: "ok"})
 		} else if strings.Contains(line, "Failed to bind to port") || strings.Contains(line, "ERROR]:") {

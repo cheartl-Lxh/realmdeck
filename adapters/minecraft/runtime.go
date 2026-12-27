@@ -52,9 +52,15 @@ func (a *Adapter) ResolveCommand(inst *config.Instance, instDir string) (string,
 	if memMB < 1024 {
 		memMB = 4096
 	}
+	// Reserve ~25% of the guard RSS threshold for JVM non-heap memory (Metaspace/CodeCache/direct buffers)
+	// so a healthy server does not immediately trigger guard memory restarts.
+	heapMB := memMB * 3 / 4
+	if heapMB < 1024 {
+		heapMB = 1024
+	}
 	args := []string{
-		fmt.Sprintf("-Xms%dM", memMB/2),
-		fmt.Sprintf("-Xmx%dM", memMB),
+		fmt.Sprintf("-Xms%dM", heapMB/2),
+		fmt.Sprintf("-Xmx%dM", heapMB),
 		"-jar", filepath.Base(jar),
 		"nogui",
 	}

@@ -348,8 +348,8 @@ func TestMinecraftModpackLocalPathAndStreamingUpload(t *testing.T) {
 		t.Fatalf("expected installed=true after modpack import: %d %s", instRes.Code, instRes.Body.String())
 	}
 	infoRes := do(http.MethodGet, "/api/instances/mc-pack", nil, "")
-	if !strings.Contains(infoRes.Body.String(), `"version":"1.21.1"`) || !strings.Contains(infoRes.Body.String(), `"MemoryThresholdMB":6144`) {
-		t.Fatalf("expected synced version & memory in instance info: %s", infoRes.Body.String())
+	if !strings.Contains(infoRes.Body.String(), `"version":"1.21.1"`) || !strings.Contains(infoRes.Body.String(), `"MemoryThresholdMB":8192`) {
+		t.Fatalf("expected synced version & memory headroom (8192 for 6144 heap) in instance info: %s", infoRes.Body.String())
 	}
 
 	// 4. Import via streaming multipart upload.
