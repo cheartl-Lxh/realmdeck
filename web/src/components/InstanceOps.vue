@@ -33,6 +33,7 @@ interface ModStatus {
   has_mod_info: boolean
   has_dll: boolean
   has_tmod?: boolean
+  has_jar?: boolean
   workshop_id?: string
   source_file?: string
   sha256?: string
@@ -1314,6 +1315,7 @@ async function viewInventory(player: OnlinePlayer) {
               <td data-label="提醒">
                 <span v-if="m.workshop_id" class="pill">工坊 #{{ m.workshop_id }}</span>
                 <span v-else-if="m.has_tmod" class="pill">.tmod</span>
+                <span v-else-if="m.has_jar" class="pill">.jar</span>
                 <span v-else-if="!m.has_mod_info" class="pill">无 ModInfo.xml</span>
                 <span v-if="m.has_dll" class="pill">含 DLL</span>
                 <span v-if="m.warnings?.filter((w) => !w.startsWith('missing ModInfo.xml')).length" class="muted">

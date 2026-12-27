@@ -59,6 +59,7 @@ type ModStatus struct {
 	HasModInfo bool     `json:"has_mod_info"`
 	HasDLL     bool     `json:"has_dll"`
 	HasTMod    bool     `json:"has_tmod,omitempty"`
+	HasJar     bool     `json:"has_jar,omitempty"`
 	WorkshopID string   `json:"workshop_id,omitempty"`
 	SourceFile string   `json:"source_file,omitempty"`
 	SHA256     string   `json:"sha256,omitempty"`
@@ -868,6 +869,107 @@ func syncDirAtomic(src, dst string) error {
 		return err
 	}
 	cleanup = false
+	return nil
+}
+
+// ScanJarDir lists flat .jar and .jar.disabled mod files in a server mods/ directory (e.g. Minecraft).
+func ScanJarDir(modsDir string) ([]ModStatus, error) {
+	entries, err := os.ReadDir(modsDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []ModStatus{}, nil
+		}
+		return nil, err
+	}
+	list := make([]ModStatus, 0, len(entries))
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		raw := e.Name()
+		lower := strings.ToLower(raw)
+		var enabled bool
+		var base string
+		switch {
+		case strings.HasSuffix(lower, ".jar"):
+			enabled = true
+			base = raw
+		case strings.HasSuffix(lower, ".jar.disabled"):
+			enabled = false
+			base = raw[:len(raw)-len(".disabled")]
+		default:
+			continue
+		}
+		list = append(list, ModStatus{
+			Folder:  base,
+			Name:    strings.TrimSuffix(base, filepath.Ext(base)),
+			Enabled: enabled,
+			HasJar:  true,
+		})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Enabled != list[j].Enabled {
+			return list[i].Enabled
+		}
+		return strings.ToLower(list[i].Folder) < strings.ToLower(list[j].Folder)
+	})
+	return list, nil
+}
+
+func validateJarFilename(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || strings.Contains(name, "..") || strings.ContainsAny(name, `/\`) {
+		return "", fmt.Errorf("invalid jar mod name %q", name)
+	}
+	lower := strings.ToLower(name)
+	if strings.HasSuffix(lower, ".jar.disabled") {
+		name = name[:len(name)-len(".disabled")]
+	}
+	if !strings.HasSuffix(strings.ToLower(name), ".jar") {
+		return "", fmt.Errorf("not a .jar mod file: %q", name)
+	}
+	return name, nil
+}
+
+// ToggleJar enables or disables a flat .jar mod file by renaming between .jar and .jar.disabled.
+func ToggleJar(modsDir, name string, enabled bool) error {
+	base, err := validateJarFilename(name)
+	if err != nil {
+		return err
+	}
+	onPath := filepath.Join(modsDir, base)
+	offPath := onPath + ".disabled"
+	if enabled {
+		if _, err := os.Stat(onPath); err == nil {
+			return nil
+		}
+		return os.Rename(offPath, onPath)
+	}
+	if _, err := os.Stat(offPath); err == nil {
+		return nil
+	}
+	return os.Rename(onPath, offPath)
+}
+
+// RemoveJar deletes a flat .jar or .jar.disabled mod file inside modsDir.
+func RemoveJar(modsDir, name string) error {
+	base, err := validateJarFilename(name)
+	if err != nil {
+		return err
+	}
+	onPath := filepath.Join(modsDir, base)
+	offPath := onPath + ".disabled"
+	removed := false
+	for _, p := range []string{onPath, offPath} {
+		if err := os.Remove(p); err == nil {
+			removed = true
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	if !removed {
+		return fmt.Errorf("mod jar %q not found", base)
+	}
 	return nil
 }
 

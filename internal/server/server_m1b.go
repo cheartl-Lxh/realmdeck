@@ -140,7 +140,14 @@ func (s *Server) handleListMods(w http.ResponseWriter, r *http.Request, _ auth.S
 	if !ok {
 		return
 	}
-	list, warnings, err := mods.Scan(instDir, inst.Mods)
+	var list []mods.ModStatus
+	var warnings []string
+	var err error
+	if inst.Game == "minecraft" {
+		list, err = mods.ScanJarDir(filepath.Join(inst.ResolvedServerDir(instDir), "mods"))
+	} else {
+		list, warnings, err = mods.Scan(instDir, inst.Mods)
+	}
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -262,14 +269,31 @@ func (s *Server) handleToggleMod(w http.ResponseWriter, r *http.Request, sess au
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
-	if err := mods.Toggle(instDir, folder, req.Enabled); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	list, warnings, err := s.syncModsToConfig(yamlPath, inst, instDir)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+	var list []mods.ModStatus
+	var warnings []string
+	if inst.Game == "minecraft" {
+		mcModsDir := filepath.Join(inst.ResolvedServerDir(instDir), "mods")
+		if err := mods.ToggleJar(mcModsDir, folder, req.Enabled); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		var sErr error
+		list, sErr = mods.ScanJarDir(mcModsDir)
+		if sErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": sErr.Error()})
+			return
+		}
+	} else {
+		if err := mods.Toggle(instDir, folder, req.Enabled); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		var sErr error
+		list, warnings, sErr = s.syncModsToConfig(yamlPath, inst, instDir)
+		if sErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": sErr.Error()})
+			return
+		}
 	}
 	_ = s.Store.AppendAudit(db.AuditEntry{
 		Actor: sess.Username, Role: sess.Role, Action: "toggle_mod",
@@ -289,14 +313,31 @@ func (s *Server) handleDeleteMod(w http.ResponseWriter, r *http.Request, sess au
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "delete mod requires ?confirm=true"})
 		return
 	}
-	if err := mods.Remove(instDir, folder); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
-	}
-	list, warnings, err := s.syncModsToConfig(yamlPath, inst, instDir)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+	var list []mods.ModStatus
+	var warnings []string
+	if inst.Game == "minecraft" {
+		mcModsDir := filepath.Join(inst.ResolvedServerDir(instDir), "mods")
+		if err := mods.RemoveJar(mcModsDir, folder); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		var sErr error
+		list, sErr = mods.ScanJarDir(mcModsDir)
+		if sErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": sErr.Error()})
+			return
+		}
+	} else {
+		if err := mods.Remove(instDir, folder); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		var sErr error
+		list, warnings, sErr = s.syncModsToConfig(yamlPath, inst, instDir)
+		if sErr != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": sErr.Error()})
+			return
+		}
 	}
 	_ = s.Store.AppendAudit(db.AuditEntry{
 		Actor: sess.Username, Role: sess.Role, Action: "delete_mod",

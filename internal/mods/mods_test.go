@@ -320,3 +320,34 @@ func TestInstallZipBatchGBKAndSkipDisallowed(t *testing.T) {
 		t.Fatalf("Zip64 totalDisks=0 fallback failed: len=%d err=%v", len(installedZ64), err)
 	}
 }
+
+func TestScanToggleAndRemoveJarMods(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "alpha.jar"), []byte("a"), 0o640)
+	_ = os.WriteFile(filepath.Join(dir, "beta.jar.disabled"), []byte("b"), 0o640)
+	_ = os.WriteFile(filepath.Join(dir, "ignore.txt"), []byte("x"), 0o640)
+
+	list, err := ScanJarDir(dir)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("expected 2 jar mods, got len=%d err=%v", len(list), err)
+	}
+	if !list[0].Enabled || list[0].Folder != "alpha.jar" || !list[0].HasJar || list[1].Enabled || list[1].Folder != "beta.jar" {
+		t.Fatalf("unexpected jar scan list: %+v", list)
+	}
+	if err := ToggleJar(dir, "alpha.jar", false); err != nil {
+		t.Fatalf("disable alpha failed: %v", err)
+	}
+	if err := ToggleJar(dir, "beta.jar", true); err != nil {
+		t.Fatalf("enable beta failed: %v", err)
+	}
+	if err := ToggleJar(dir, "../escape.jar", false); err == nil {
+		t.Fatalf("expected traversal rejection")
+	}
+	if err := RemoveJar(dir, "alpha.jar"); err != nil {
+		t.Fatalf("remove alpha failed: %v", err)
+	}
+	after, err := ScanJarDir(dir)
+	if err != nil || len(after) != 1 || after[0].Folder != "beta.jar" || !after[0].Enabled {
+		t.Fatalf("unexpected list after toggle+remove: %+v err=%v", after, err)
+	}
+}
