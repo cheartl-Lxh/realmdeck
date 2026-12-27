@@ -992,7 +992,7 @@ async function viewInventory(player: OnlinePlayer) {
     <div v-if="features?.theme === 'minecraft'" class="card" style="margin-bottom: 1.25rem">
       <h2>整合包开服 / 客户端整合包一键转服务端</h2>
       <p class="section-desc">
-        可直接上传<strong>服务端整合包</strong>（<code>.zip</code>），或上传<strong>客户端整合包</strong>（<code>.zip</code> / <code>.mrpack</code>），支持自动解析 <code>modrinth.index.json</code> 并联网下载远程模组（校验 SHA-512/SHA-1、跳过 <code>env.server=unsupported</code>），同时按 <code>fabric.mod.json</code> / <code>mods.toml</code> / <code>neoforge.mods.toml</code> 与内置规则表将仅客户端模组安全移至 <code>mods_client_removed/</code>。
+        首次部署完整服务端整合包请直接在<strong>「配置向导 → 第 2 步 服务端安装 → 导入整合包」</strong>中操作（支持本机大包路径直读与 16 GiB 流式上传）。此处用于后续补充或重新转换整合包（<code>.zip</code> / <code>.mrpack</code>），支持自动解析 <code>modrinth.index.json</code> 并联网下载远程模组（校验 SHA-512/SHA-1、跳过 <code>env.server=unsupported</code>），同时将仅客户端模组安全移至 <code>mods_client_removed/</code>。
       </p>
       <div class="seg-control" role="tablist" aria-label="整合包模式" style="margin-bottom: 0.85rem">
         <button type="button" role="tab" :aria-selected="mcPackMode === 'client'" @click="mcPackMode = 'client'">客户端转服务端（自动过滤）</button>

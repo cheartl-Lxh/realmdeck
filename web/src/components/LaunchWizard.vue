@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { api } from '../api'
+import { api, describeError } from '../api'
 import DirPicker from './DirPicker.vue'
 import InstanceOps from './InstanceOps.vue'
 
@@ -31,6 +31,7 @@ export interface SetupSpec {
   summary?: string
   supports_auto_install?: boolean
   supports_local_import?: boolean
+  supports_modpack_import?: boolean
   allow_custom_version?: boolean
   version_hint?: string
   local_import_hint?: string
@@ -131,7 +132,7 @@ const customId = ref('')
 const versions = ref<VersionOption[]>([])
 const loadingVersions = ref(false)
 let versionReqSeq = 0
-const installSource = ref<'auto' | 'link' | 'local'>('auto')
+const installSource = ref<'auto' | 'modpack' | 'link' | 'local'>('auto')
 const selectedVersion = ref('')
 const customVersion = ref('')
 const serverDirInput = ref('')
@@ -141,6 +142,122 @@ const steamPass = ref('')
 const installState = ref<InstallResponse | null>(null)
 const installDismissedJobId = ref<number | null>(null)
 let pollTimer: number | null = null
+
+interface ModpackReport {
+  mode: string
+  format: string
+  loader_detected?: string
+  mc_version_detected?: string
+  recommended_memory_mb?: number
+  total_mods: number
+  kept_mods: number
+  removed_client_only: { file: string; mod_id?: string; name?: string; reason: string }[]
+  unknown_count: number
+  overrides_copied: number
+  remote_downloaded?: number
+  remote_failed?: number
+  warnings?: string[]
+}
+
+const mcPackMode = ref<'server' | 'client'>('server')
+const mcPackInput = ref<'upload' | 'local_path'>('upload')
+const mcPackFile = ref<File | null>(null)
+const mcPackLocalPath = ref('')
+const mcPackBusy = ref(false)
+const mcPackUploadPct = ref(0)
+const mcPackStageMsg = ref('')
+const mcPackReport = ref<ModpackReport | null>(null)
+
+function onMcPackFile(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  mcPackFile.value = input.files?.[0] || null
+  mcPackReport.value = null
+}
+
+function uploadModpackWithProgress(url: string, fd: FormData): Promise<ModpackReport> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', url, true)
+    xhr.withCredentials = true
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        const pct = Math.min(100, Math.round((ev.loaded * 100) / ev.total))
+        mcPackUploadPct.value = pct
+        mcPackStageMsg.value = pct >= 100
+          ? '上传完成，正在解压、识别版本与检测 Java 运行时，请稍候…'
+          : `正在上传整合包（${pct}% · ${fmtBytes(ev.loaded)} / ${fmtBytes(ev.total)}）…`
+      }
+    }
+    xhr.onload = () => {
+      let data: Record<string, unknown> = {}
+      try {
+        data = JSON.parse(xhr.responseText || '{}') as Record<string, unknown>
+      } catch {
+        // non-json response handled below
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data as unknown as ModpackReport)
+        return
+      }
+      const msg = typeof data.error === 'string' && data.error ? data.error : `请求失败（HTTP ${xhr.status}）`
+      reject(new Error(msg))
+    }
+    xhr.onerror = () => reject(new Error('无法连接到 RealmDeck 后端服务，上传已中断'))
+    xhr.send(fd)
+  })
+}
+
+async function importModpackStep2() {
+  if (!instanceId.value) return
+  mcPackBusy.value = true
+  mcPackReport.value = null
+  mcPackUploadPct.value = 0
+  mcPackStageMsg.value = ''
+  try {
+    let report: ModpackReport
+    if (mcPackInput.value === 'local_path') {
+      const lp = mcPackLocalPath.value.trim()
+      if (!lp) {
+        emit('error', '导入整合包失败：请先填写本机 .zip 或 .mrpack 压缩包的绝对路径')
+        return
+      }
+      mcPackStageMsg.value = '正在直接解压本机整合包、识别版本与检测 Java 运行时，请稍候…'
+      report = await api<ModpackReport>(`/api/instances/${instanceId.value}/minecraft/modpack`, {
+        method: 'POST',
+        body: JSON.stringify({
+          local_path: lp,
+          mode: mcPackMode.value,
+          server_dir: serverDirInput.value.trim(),
+        }),
+      })
+    } else {
+      if (!mcPackFile.value) {
+        emit('error', '导入整合包失败：请先选择要上传的 .zip 或 .mrpack 整合包文件')
+        return
+      }
+      const fd = new FormData()
+      fd.append('mode', mcPackMode.value)
+      if (serverDirInput.value.trim()) fd.append('server_dir', serverDirInput.value.trim())
+      fd.append('file', mcPackFile.value)
+      const q = new URLSearchParams({ mode: mcPackMode.value })
+      if (serverDirInput.value.trim()) q.set('server_dir', serverDirInput.value.trim())
+      mcPackStageMsg.value = '正在准备上传整合包…'
+      report = await uploadModpackWithProgress(`/api/instances/${instanceId.value}/minecraft/modpack?${q.toString()}`, fd)
+    }
+    mcPackReport.value = report
+    const verText = report.mc_version_detected ? `（MC ${report.mc_version_detected}）` : ''
+    const memText = report.recommended_memory_mb ? `，建议内存已同步为 ${report.recommended_memory_mb} MB` : ''
+    emit('notify', `整合包部署完成${verText}：总模组 ${report.total_mods}，保留 ${report.kept_mods}，隔离客户端模组 ${report.removed_client_only.length}${memText}。`)
+    emit('refresh')
+    await loadStep2()
+  } catch (e) {
+    const info = describeError(e, '导入整合包失败')
+    emit('error', `${info.title}：${info.message}`)
+  } finally {
+    mcPackBusy.value = false
+    mcPackStageMsg.value = ''
+  }
+}
 
 const settingsData = ref<SettingsResponse | null>(null)
 const formValues = ref<Record<string, string>>({})
@@ -351,6 +468,11 @@ watch(
     installState.value = null
     settingsData.value = null
     customCombobox.value = {}
+    mcPackReport.value = null
+    mcPackFile.value = null
+    mcPackLocalPath.value = ''
+    mcPackUploadPct.value = 0
+    mcPackStageMsg.value = ''
     if (!id) {
       instanceId.value = ''
       step.value = 1
@@ -591,6 +713,12 @@ async function launchServer() {
           @click="installSource = 'auto'"
         >自动下载安装</button>
         <button
+          v-if="activeAdapter?.setup?.supports_modpack_import"
+          type="button"
+          :class="{ primary: installSource === 'modpack' }"
+          @click="installSource = 'modpack'"
+        >导入整合包（.zip / .mrpack）</button>
+        <button
           v-if="activeAdapter?.setup?.supports_local_import !== false"
           type="button"
           :class="{ primary: installSource === 'link' }"
@@ -656,6 +784,79 @@ async function launchServer() {
             {{ installState?.installing ? '正在安装中…' : installedReady ? '重新校验 / 更新服务端' : '开始下载安装服务端' }}
           </button>
           <button type="button" class="primary" :disabled="!installedReady" @click="goStep(3)">下一步：世界与服务器设置 →</button>
+        </div>
+      </form>
+
+      <form v-else-if="installSource === 'modpack'" @submit.prevent="importModpackStep2">
+        <p class="muted" style="margin-top: 0">
+          无需提前解压或先下 Fabric 核心：直接导入<strong>完整服务端整合包</strong>（如 <code>方可梦服务端.zip</code>）或<strong>客户端整合包</strong>（<code>.zip</code> / <code>.mrpack</code> 自动剔除纯客户端模组并联网下载远程模组），自动识别 MC 版本、<code>user_jvm_args.txt</code> 内存建议与匹配 JDK。
+        </p>
+        <div class="row" style="margin-bottom: 0.75rem">
+          <div class="seg-control" role="tablist" aria-label="整合包类型">
+            <button type="button" role="tab" :aria-selected="mcPackMode === 'server'" @click="mcPackMode = 'server'">服务端整合包（直接部署 .zip）</button>
+            <button type="button" role="tab" :aria-selected="mcPackMode === 'client'" @click="mcPackMode = 'client'">客户端整合包（自动转服务端）</button>
+          </div>
+          <div class="seg-control" role="tablist" aria-label="导入方式">
+            <button type="button" role="tab" :aria-selected="mcPackInput === 'upload'" @click="mcPackInput = 'upload'">浏览器上传（≤16 GiB）</button>
+            <button type="button" role="tab" :aria-selected="mcPackInput === 'local_path'" @click="mcPackInput = 'local_path'">本机压缩包路径（零上传）</button>
+          </div>
+        </div>
+
+        <div v-if="mcPackInput === 'local_path'" class="field">
+          <label for="wiz-pack-local">本机整合包压缩文件绝对路径（适合 3GB+ 大包，免走浏览器上传）*</label>
+          <input id="wiz-pack-local" v-model="mcPackLocalPath" required placeholder="例如：D:\桌面\方可梦服务端_6.0.2fix_20261022.zip" />
+        </div>
+        <div v-else class="field">
+          <label for="wiz-pack-file">选择整合包压缩文件（.zip 或 .mrpack）*</label>
+          <input id="wiz-pack-file" type="file" accept=".zip,.mrpack" @change="onMcPackFile" />
+          <span v-if="mcPackFile" class="muted">已选：{{ mcPackFile.name }}（{{ fmtBytes(mcPackFile.size) }}）</span>
+        </div>
+
+        <div class="field">
+          <label for="wiz-pack-srv-dir">目标安装目录（不存在会自动创建，留空使用默认目录）</label>
+          <div class="input-with-btn">
+            <input id="wiz-pack-srv-dir" v-model="serverDirInput" :placeholder="installState?.server_dir || 'server'" />
+            <button type="button" @click="openDirPicker('server')">选择目录…</button>
+          </div>
+        </div>
+
+        <div v-if="mcPackBusy" style="margin-bottom: 0.9rem">
+          <div class="row" style="justify-content: space-between; margin-bottom: 0.25rem">
+            <span class="muted">{{ mcPackStageMsg || '正在处理整合包…' }}</span>
+            <span v-if="mcPackInput === 'upload'" class="muted">{{ mcPackUploadPct }}%</span>
+          </div>
+          <progress
+            class="progress-bar"
+            :value="mcPackInput === 'upload' && mcPackUploadPct < 100 ? mcPackUploadPct : undefined"
+            max="100"
+          ></progress>
+        </div>
+
+        <div class="row">
+          <button type="submit" class="primary" :disabled="mcPackBusy || installState?.installing">
+            {{ mcPackBusy ? '正在部署整合包…' : mcPackMode === 'client' ? '导入并转为服务端' : '导入并部署服务端整合包' }}
+          </button>
+          <button type="button" class="primary" :disabled="!installedReady || mcPackBusy" @click="goStep(3)">下一步：世界与服务器设置 →</button>
+        </div>
+
+        <div v-if="mcPackReport" class="section-split">
+          <div class="banner ok">
+            <strong>导入完成</strong>（{{ mcPackReport.format.toUpperCase() }}<template v-if="mcPackReport.loader_detected"> · {{ mcPackReport.loader_detected }}</template><template v-if="mcPackReport.mc_version_detected"> · MC {{ mcPackReport.mc_version_detected }}</template><template v-if="mcPackReport.recommended_memory_mb"> · 建议内存 {{ mcPackReport.recommended_memory_mb }} MB</template>）：
+            总模组 <strong>{{ mcPackReport.total_mods }}</strong>，保留 <strong>{{ mcPackReport.kept_mods }}</strong>，已隔离仅客户端模组 <strong>{{ mcPackReport.removed_client_only.length }}</strong>，部署文件 {{ mcPackReport.overrides_copied }} 个<template v-if="mcPackReport.remote_downloaded || mcPackReport.remote_failed">，远程下载 <strong>{{ mcPackReport.remote_downloaded || 0 }}</strong><template v-if="mcPackReport.remote_failed">（失败 <strong>{{ mcPackReport.remote_failed }}</strong>）</template></template>。
+          </div>
+          <p v-for="w in mcPackReport.warnings || []" :key="w" class="banner">{{ w }}</p>
+          <div v-if="mcPackReport.removed_client_only.length" class="table-wrapper" style="max-block-size: 240px">
+            <table>
+              <thead><tr><th>已隔离客户端模组</th><th>Mod ID</th><th>隔离原因</th></tr></thead>
+              <tbody>
+                <tr v-for="rm in mcPackReport.removed_client_only" :key="rm.file">
+                  <td data-label="模组">{{ rm.name || rm.file }}</td>
+                  <td data-label="Mod ID"><code>{{ rm.mod_id || '-' }}</code></td>
+                  <td data-label="原因" class="muted">{{ rm.reason }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </form>
 

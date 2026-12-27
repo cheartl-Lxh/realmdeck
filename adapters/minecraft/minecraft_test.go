@@ -262,3 +262,48 @@ func TestMrpackRemoteDownloadAndValidation(t *testing.T) {
 		t.Fatalf("path traversal file must not be written")
 	}
 }
+
+func TestServerModpackAutoDetectionAndSameVolumeMove(t *testing.T) {
+	packPath := filepath.Join(t.TempDir(), "cobblemon-server.zip")
+	f, err := os.Create(packPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	add := func(name string, data []byte) {
+		w, e := zw.Create(name)
+		if e != nil {
+			t.Fatal(e)
+		}
+		_, _ = w.Write(data)
+	}
+	add("fabric-server-mc.1.21.1-loader.0.19.1-launcher.1.1.2.jar", []byte("PK-fake-jar"))
+	add("user_jvm_args.txt", []byte("# commented\n# -Xmx12G\n-Xms2G\n-Xmx6G\n"))
+	add("eula.txt", []byte("eula=true\n"))
+	add("mods/iris-1.7.jar", makeTestJar(t, map[string]string{
+		"fabric.mod.json": `{"id":"iris","name":"Iris","version":"1.7.0","environment":"client"}`,
+	}))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	srvDir := filepath.Join(t.TempDir(), "nested", "mc-srv")
+	rep, err := ImportModpackZip(packPath, srvDir, "server")
+	if err != nil {
+		t.Fatalf("server modpack import failed: %v", err)
+	}
+	if rep.MCVersionDetected != "1.21.1" || rep.LoaderDetected != "fabric" || rep.RecommendedMemoryMB != 6144 {
+		t.Fatalf("unexpected detection metadata: %+v", rep)
+	}
+	if rep.KeptMods != 1 || len(rep.RemovedClientOnly) != 0 {
+		t.Fatalf("server mode must keep all mods intact: %+v", rep)
+	}
+	if !ReadEULAAccepted(srvDir) {
+		t.Fatalf("expected eula.txt preserved as true")
+	}
+	inst := &config.Instance{ID: "mc-test", ServerDir: srvDir}
+	if st := NewAdapter().CheckInstalled(inst, srvDir); !st.Installed {
+		t.Fatalf("expected CheckInstalled=true after server pack import, got %+v", st)
+	}
+}

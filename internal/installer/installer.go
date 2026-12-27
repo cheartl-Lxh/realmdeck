@@ -13,6 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 const maxArchiveFileBytes int64 = 1 << 30 // 1 GiB per file safety cap
@@ -110,7 +113,13 @@ func ExtractZipSafe(zipPath, dstDir string) error {
 		if zf.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("zip entry %q is a symlink (rejected)", zf.Name)
 		}
-		target, err := safeJoin(dstDir, zf.Name)
+		entryName := zf.Name
+		if zf.NonUTF8 && !utf8.ValidString(entryName) {
+			if decoded, decErr := simplifiedchinese.GBK.NewDecoder().String(entryName); decErr == nil && utf8.ValidString(decoded) {
+				entryName = decoded
+			}
+		}
+		target, err := safeJoin(dstDir, entryName)
 		if err != nil {
 			return err
 		}

@@ -41,10 +41,11 @@ type FeatureSpec struct {
 
 // SetupSpec declares game-specific onboarding steps, versions, and config fields for the launch wizard.
 type SetupSpec struct {
-	Summary             string          `yaml:"summary,omitempty" json:"summary,omitempty"`
-	SupportsAutoInstall bool            `yaml:"supports_auto_install" json:"supports_auto_install"`
-	SupportsLocalImport bool            `yaml:"supports_local_import" json:"supports_local_import"`
-	AllowCustomVersion  bool            `yaml:"allow_custom_version" json:"allow_custom_version"`
+	Summary               string          `yaml:"summary,omitempty" json:"summary,omitempty"`
+	SupportsAutoInstall   bool            `yaml:"supports_auto_install" json:"supports_auto_install"`
+	SupportsLocalImport   bool            `yaml:"supports_local_import" json:"supports_local_import"`
+	SupportsModpackImport bool            `yaml:"supports_modpack_import,omitempty" json:"supports_modpack_import,omitempty"`
+	AllowCustomVersion    bool            `yaml:"allow_custom_version" json:"allow_custom_version"`
 	VersionHint         string          `yaml:"version_hint,omitempty" json:"version_hint,omitempty"`
 	LocalImportHint     string          `yaml:"local_import_hint,omitempty" json:"local_import_hint,omitempty"`
 	SupportsSteamAuth   bool            `yaml:"supports_steam_auth,omitempty" json:"supports_steam_auth,omitempty"`

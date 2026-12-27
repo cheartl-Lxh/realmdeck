@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -39,9 +40,10 @@ type ModClassification struct {
 type ModpackConvertReport struct {
 	Mode              string              `json:"mode"` // server | client
 	Format            string              `json:"format"` // zip | mrpack
-	LoaderDetected    string              `json:"loader_detected,omitempty"`
-	MCVersionDetected string              `json:"mc_version_detected,omitempty"`
-	TotalMods         int                 `json:"total_mods"`
+	LoaderDetected      string              `json:"loader_detected,omitempty"`
+	MCVersionDetected   string              `json:"mc_version_detected,omitempty"`
+	RecommendedMemoryMB int                 `json:"recommended_memory_mb,omitempty"`
+	TotalMods           int                 `json:"total_mods"`
 	KeptMods          int                 `json:"kept_mods"`
 	RemovedClientOnly []ModClassification `json:"removed_client_only"`
 	KeptList          []ModClassification `json:"kept_list,omitempty"`
@@ -156,8 +158,10 @@ var (
 	reTomlModID   = regexp.MustCompile(`(?m)^\s*modId\s*=\s*["']([^"']+)["']`)
 	reTomlName    = regexp.MustCompile(`(?m)^\s*displayName\s*=\s*["']([^"']+)["']`)
 	reTomlVersion = regexp.MustCompile(`(?m)^\s*version\s*=\s*["']([^"']+)["']`)
-	reTomlSide    = regexp.MustCompile(`(?im)^\s*side\s*=\s*["'](CLIENT|SERVER|BOTH)["']`)
-	reClientClass = regexp.MustCompile(`(?i)net[./]minecraft[./]client|com[./]mojang[./]blaze3d`)
+	reTomlSide     = regexp.MustCompile(`(?im)^\s*side\s*=\s*["'](CLIENT|SERVER|BOTH)["']`)
+	reClientClass  = regexp.MustCompile(`(?i)net[./]minecraft[./]client|com[./]mojang[./]blaze3d`)
+	reFabricJarVer = regexp.MustCompile(`(?i)fabric-server-mc\.([0-9]+\.[0-9]+(?:\.[0-9]+)?)`)
+	reJVMXmx       = regexp.MustCompile(`(?im)^\s*-Xmx\s*([0-9]+)\s*([gGmM])\b`)
 )
 
 // ClassifyModJar inspects a Minecraft .jar archive's metadata and determines whether it is client-only.
@@ -356,9 +360,17 @@ func ImportModpackZipWithContext(ctx context.Context, zipPath, serverDir, mode s
 		report.Format = "mrpack"
 	}
 
-	stageDir, err := os.MkdirTemp("", "rd-mcpack-*")
-	if err != nil {
+	if err := os.MkdirAll(serverDir, 0o750); err != nil {
 		return report, err
+	}
+	// Stage on the same volume as serverDir so multi-GB packs move via rename instead of hammering system temp.
+	stageParent := filepath.Dir(filepath.Clean(serverDir))
+	stageDir, err := os.MkdirTemp(stageParent, ".rd-mcpack-*")
+	if err != nil {
+		stageDir, err = os.MkdirTemp("", "rd-mcpack-*")
+		if err != nil {
+			return report, err
+		}
 	}
 	defer func() { _ = os.RemoveAll(stageDir) }()
 
@@ -389,12 +401,9 @@ func ImportModpackZipWithContext(ctx context.Context, zipPath, serverDir, mode s
 
 	// Locate effective content root (strip single wrapping folder or .minecraft / overrides).
 	contentRoot := findModpackRoot(stageDir)
-	if err := os.MkdirAll(serverDir, 0o750); err != nil {
-		return report, err
-	}
 
-	// Copy server-safe directories and root files (skip client junk in client mode).
-	copied, err := copyModpackTree(contentRoot, serverDir, mode == "client")
+	// Move (instant rename on same volume) or copy server-safe directories and root files.
+	copied, err := moveOrCopyModpackTree(contentRoot, serverDir, mode == "client")
 	if err != nil {
 		return report, err
 	}
@@ -403,7 +412,7 @@ func ImportModpackZipWithContext(ctx context.Context, zipPath, serverDir, mode s
 	// In .mrpack, also merge server-overrides on top if present.
 	srvOv := filepath.Join(stageDir, "server-overrides")
 	if st, sErr := os.Stat(srvOv); sErr == nil && st.IsDir() {
-		if n, cErr := copyModpackTree(srvOv, serverDir, false); cErr == nil {
+		if n, cErr := moveOrCopyModpackTree(srvOv, serverDir, false); cErr == nil {
 			report.OverridesCopied += n
 		}
 	}
@@ -452,6 +461,32 @@ func ImportModpackZipWithContext(ctx context.Context, zipPath, serverDir, mode s
 		}
 		report.LoaderDetected = best
 	}
+	if jar := findServerJar(serverDir); jar != "" {
+		baseJar := filepath.Base(jar)
+		if report.MCVersionDetected == "" {
+			if m := reFabricJarVer.FindStringSubmatch(baseJar); len(m) == 2 {
+				report.MCVersionDetected = m[1]
+				if report.LoaderDetected == "" {
+					report.LoaderDetected = "fabric"
+				}
+			}
+		}
+		lowerJar := strings.ToLower(baseJar)
+		if report.LoaderDetected == "" {
+			for _, l := range []string{"neoforge", "forge", "fabric", "quilt"} {
+				if strings.Contains(lowerJar, l) {
+					report.LoaderDetected = l
+					break
+				}
+			}
+		}
+	}
+	if report.RecommendedMemoryMB == 0 {
+		report.RecommendedMemoryMB = parseUserJVMMaxMB(serverDir)
+	}
+	if mode == "server" && findServerJar(serverDir) == "" && findStartScript(serverDir, "windows") == "" && findStartScript(serverDir, "linux") == "" {
+		report.Warnings = append(report.Warnings, "未在压缩包根目录检测到服务端核心 JAR 或 run.bat/run.sh；若这是纯模组包，请先在向导第 2 步下载 Fabric 核心后再导入。")
+	}
 
 	sort.Slice(report.RemovedClientOnly, func(i, j int) bool {
 		return strings.ToLower(report.RemovedClientOnly[i].File) < strings.ToLower(report.RemovedClientOnly[j].File)
@@ -489,7 +524,31 @@ func findModpackRoot(stageDir string) string {
 	return stageDir
 }
 
-func copyModpackTree(src, dst string, filterClient bool) (int, error) {
+func parseUserJVMMaxMB(serverDir string) int {
+	raw, err := os.ReadFile(filepath.Join(serverDir, "user_jvm_args.txt"))
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+		trim := strings.TrimSpace(line)
+		if trim == "" || strings.HasPrefix(trim, "#") {
+			continue
+		}
+		if m := reJVMXmx.FindStringSubmatch(trim); len(m) == 3 {
+			n, err := strconv.Atoi(m[1])
+			if err != nil || n <= 0 {
+				continue
+			}
+			if strings.EqualFold(m[2], "g") {
+				return n * 1024
+			}
+			return n
+		}
+	}
+	return 0
+}
+
+func moveOrCopyModpackTree(src, dst string, filterClient bool) (int, error) {
 	count := 0
 	err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -516,8 +575,12 @@ func copyModpackTree(src, dst string, filterClient bool) (int, error) {
 		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 			return err
 		}
-		if err := copyFile(p, target); err != nil {
-			return err
+		// Fast zero-copy rename on same volume; replace existing destination file cleanly.
+		_ = os.Remove(target)
+		if err := os.Rename(p, target); err != nil {
+			if err := copyFile(p, target); err != nil {
+				return err
+			}
 		}
 		count++
 		return nil

@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cheartl-Lxh/realmdeck/adapters/minecraft"
 	"github.com/cheartl-Lxh/realmdeck/adapters/sevendtd"
 	"github.com/cheartl-Lxh/realmdeck/adapters/tshock"
 	"github.com/cheartl-Lxh/realmdeck/internal/config"
@@ -279,5 +281,86 @@ func TestDeleteInstanceAndDefaultVersion(t *testing.T) {
 	}
 	if list, _ := st.ListInstances(); len(list) != 0 {
 		t.Fatalf("expected instance removed from DB, got %+v", list)
+	}
+}
+
+func TestMinecraftModpackLocalPathAndStreamingUpload(t *testing.T) {
+	dataDir := t.TempDir()
+	st, err := db.Open(filepath.Join(dataDir, "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	srv := New(dataDir, "127.0.0.1:18080", "0.6.0-m3", st, minecraft.NewAdapter())
+	srv.Probe = func(int) bool { return true }
+	srv.MinFreeBytes = 1024
+	_, do := loginTestServer(t, dataDir, srv)
+
+	// 1. Adapter advertises supports_modpack_import=true.
+	if ads := do(http.MethodGet, "/api/adapters", nil, ""); ads.Code != http.StatusOK || !strings.Contains(ads.Body.String(), `"supports_modpack_import":true`) {
+		t.Fatalf("expected supports_modpack_import=true in adapters: %d %s", ads.Code, ads.Body.String())
+	}
+
+	// 2. Create minecraft instance with default version=latest.
+	if cr := do(http.MethodPost, "/api/instances", bytes.NewBufferString(`{"id":"mc-pack","game":"minecraft"}`), "application/json"); cr.Code != http.StatusCreated {
+		t.Fatalf("create failed: %d %s", cr.Code, cr.Body.String())
+	}
+
+	// Build a minimal server pack zip mimicking Fabric cobblemon pack.
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	addEntry := func(name, content string) {
+		w, e := zw.Create(name)
+		if e != nil {
+			t.Fatal(e)
+		}
+		_, _ = w.Write([]byte(content))
+	}
+	addEntry("fabric-server-mc.1.21.1-loader.0.19.1-launcher.1.1.2.jar", "fake-jar")
+	addEntry("user_jvm_args.txt", "-Xms2G\n-Xmx6G\n")
+	addEntry("eula.txt", "eula=true\n")
+	_ = zw.Close()
+
+	packPath := filepath.Join(t.TempDir(), "server-pack.zip")
+	if err := os.WriteFile(packPath, zipBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	customDir := filepath.Join(t.TempDir(), "auto-created-mc")
+
+	// 3. Import via local_path JSON mode (zero browser upload).
+	body, _ := json.Marshal(map[string]string{
+		"local_path": packPath,
+		"mode":       "server",
+		"server_dir": customDir,
+	})
+	imp := do(http.MethodPost, "/api/instances/mc-pack/minecraft/modpack", bytes.NewReader(body), "application/json")
+	if imp.Code != http.StatusOK {
+		t.Fatalf("local_path import failed: %d %s", imp.Code, imp.Body.String())
+	}
+	if !strings.Contains(imp.Body.String(), `"mc_version_detected":"1.21.1"`) || !strings.Contains(imp.Body.String(), `"recommended_memory_mb":6144`) {
+		t.Fatalf("unexpected import report: %s", imp.Body.String())
+	}
+
+	// Verify instance.yaml synced version=1.21.1, memory=6144, server_dir=customDir, and installed=true.
+	instRes := do(http.MethodGet, "/api/instances/mc-pack/install", nil, "")
+	if instRes.Code != http.StatusOK || !strings.Contains(instRes.Body.String(), `"installed":true`) {
+		t.Fatalf("expected installed=true after modpack import: %d %s", instRes.Code, instRes.Body.String())
+	}
+	infoRes := do(http.MethodGet, "/api/instances/mc-pack", nil, "")
+	if !strings.Contains(infoRes.Body.String(), `"version":"1.21.1"`) || !strings.Contains(infoRes.Body.String(), `"MemoryThresholdMB":6144`) {
+		t.Fatalf("expected synced version & memory in instance info: %s", infoRes.Body.String())
+	}
+
+	// 4. Import via streaming multipart upload.
+	var mpBuf bytes.Buffer
+	mw := multipart.NewWriter(&mpBuf)
+	_ = mw.WriteField("mode", "server")
+	fw, _ := mw.CreateFormFile("file", "server-pack.zip")
+	_, _ = fw.Write(zipBuf.Bytes())
+	_ = mw.Close()
+	upRes := do(http.MethodPost, "/api/instances/mc-pack/minecraft/modpack", &mpBuf, mw.FormDataContentType())
+	if upRes.Code != http.StatusOK {
+		t.Fatalf("streaming upload import failed: %d %s", upRes.Code, upRes.Body.String())
 	}
 }

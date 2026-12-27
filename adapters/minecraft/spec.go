@@ -91,11 +91,12 @@ func (a *Adapter) Spec() adapter.Spec {
 		Console:  adapter.ConsoleSpec{Method: "stdin"},
 		Runtimes: []string{"java"},
 		Setup: adapter.SetupSpec{
-			Summary:             "支持直接导入服务端整合包，或上传客户端整合包 (.zip/.mrpack) 自动剔除仅客户端模组转为服务端；也可一键下载 Fabric 服务端核心。",
-			SupportsAutoInstall: true,
-			SupportsLocalImport: true,
-			AllowCustomVersion:  true,
-			VersionHint:         "支持从 Fabric 官方 API 读取 MC 版本并自动下载核心（自动探测/引导 JDK 17/21）；若使用 Forge/NeoForge 整合包，可直接上传服务端包或客户端包转换。",
+			Summary:               "第 2 步可直接上传/导入服务端整合包（.zip）或客户端整合包（.zip/.mrpack 自动剔除纯客户端模组），也可一键下载 Fabric 核心。",
+			SupportsAutoInstall:   true,
+			SupportsLocalImport:   true,
+			SupportsModpackImport: true,
+			AllowCustomVersion:    true,
+			VersionHint:           "支持从 Fabric 官方 API 读取 MC 版本并自动下载核心（自动探测/引导 JDK 17/21）；若已有整合包，请切换到「导入整合包」页签直接部署。",
 			LocalImportHint:     "选择包含 server.jar、fabric-server*.jar、forge-*.jar、neoforge-*.jar 或 run.bat/run.sh 的目录",
 			Versions: []adapter.VersionOption{
 				{ID: "latest", Label: "最新稳定版 (Fabric · latest)", Description: "自动选择 Fabric 官方最新正式 MC 版本"},
