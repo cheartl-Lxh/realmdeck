@@ -67,6 +67,7 @@ func (s *Server) handleExecCommand(w http.ResponseWriter, r *http.Request, sess 
 	var req struct {
 		CommandID string            `json:"command_id"`
 		Params    map[string]string `json:"params"`
+		Raw       string            `json:"raw"`
 		Confirm   bool              `json:"confirm"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req); err != nil {
@@ -77,26 +78,40 @@ func (s *Server) handleExecCommand(w http.ResponseWriter, r *http.Request, sess 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "command execution requires confirm=true"})
 		return
 	}
-	var tpl *adapter.Command
-	for _, c := range ad.Spec().Commands {
-		if c.ID == req.CommandID {
-			cc := c
-			tpl = &cc
-			break
+	var rendered string
+	var auditTag string
+	if strings.TrimSpace(req.CommandID) == "" && strings.TrimSpace(req.Raw) != "" {
+		raw := strings.TrimSpace(req.Raw)
+		if strings.ContainsAny(raw, "\r\n\x00") || len(raw) > 512 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "快捷指令必须是单行且不超过 512 字节"})
+			return
 		}
-	}
-	if tpl == nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown command_id"})
-		return
-	}
-	rendered, err := commands.Render(*tpl, req.Params)
-	if err != nil {
-		_ = s.Store.AppendAudit(db.AuditEntry{
-			Actor: sess.Username, Role: sess.Role, Action: "exec_command",
-			Target: id, ParamsSummary: "template=" + req.CommandID + " invalid", Result: "denied: " + err.Error(),
-		})
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-		return
+		rendered = raw
+		auditTag = "raw=true"
+	} else {
+		var tpl *adapter.Command
+		for _, c := range ad.Spec().Commands {
+			if c.ID == req.CommandID {
+				cc := c
+				tpl = &cc
+				break
+			}
+		}
+		if tpl == nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown command_id"})
+			return
+		}
+		var err error
+		rendered, err = commands.Render(*tpl, req.Params)
+		if err != nil {
+			_ = s.Store.AppendAudit(db.AuditEntry{
+				Actor: sess.Username, Role: sess.Role, Action: "exec_command",
+				Target: id, ParamsSummary: "template=" + req.CommandID + " invalid", Result: "denied: " + err.Error(),
+			})
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		auditTag = "template=" + req.CommandID
 	}
 	cc, ok := ad.(adapter.ConsoleController)
 	if !ok {
@@ -110,7 +125,7 @@ func (s *Server) handleExecCommand(w http.ResponseWriter, r *http.Request, sess 
 	}
 	_ = s.Store.AppendAudit(db.AuditEntry{
 		Actor: sess.Username, Role: sess.Role, Action: "exec_command",
-		Target: id, ParamsSummary: "template=" + req.CommandID + " cmd=" + rendered, Result: result,
+		Target: id, ParamsSummary: auditTag + " cmd=" + rendered, Result: result,
 	})
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error(), "command": rendered})

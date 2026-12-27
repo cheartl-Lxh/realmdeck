@@ -238,6 +238,20 @@ func TestTModLoaderWorkshopAndLifecycleEndToEnd(t *testing.T) {
 	if sayRes.Code != http.StatusOK || !strings.Contains(sayRes.Body.String(), "CMD:say 欢迎") {
 		t.Fatalf("stdin command failed: %d %s", sayRes.Code, sayRes.Body.String())
 	}
+	// Raw quick console command requires confirm=true and single-line text.
+	if r := do(http.MethodPost, "/api/instances/tml-1/commands/exec",
+		bytes.NewBufferString(`{"raw":"status"}`), "application/json"); r.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 without confirm=true on raw command: %d %s", r.Code, r.Body.String())
+	}
+	if r := do(http.MethodPost, "/api/instances/tml-1/commands/exec",
+		bytes.NewBufferString(`{"raw":"a\nb","confirm":true}`), "application/json"); r.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on multiline raw command: %d %s", r.Code, r.Body.String())
+	}
+	rawRes := do(http.MethodPost, "/api/instances/tml-1/commands/exec",
+		bytes.NewBufferString(`{"raw":"status","confirm":true}`), "application/json")
+	if rawRes.Code != http.StatusOK || !strings.Contains(rawRes.Body.String(), "CMD:status") {
+		t.Fatalf("raw stdin command failed: %d %s", rawRes.Code, rawRes.Body.String())
+	}
 	plRes := do(http.MethodGet, "/api/instances/tml-1/players", nil, "")
 	if plRes.Code != http.StatusOK || !strings.Contains(plRes.Body.String(), `"name":"Alice"`) || strings.Contains(plRes.Body.String(), "192.168") {
 		t.Fatalf("players response mismatch or IP leak: %d %s", plRes.Code, plRes.Body.String())
